@@ -37,6 +37,7 @@ ROOM_CHANGES_SQL = """
     JOIN rooms AS target ON target.id = c.target_room_id
     JOIN buildings AS target_building ON target_building.id = target.building_id
 """
+PENDING_ROOM_CHANGES_SQL = ROOM_CHANGES_SQL + " WHERE c.status = 'pending' ORDER BY c.id"
 
 MAINTENANCE_SQL = """
     SELECT m.id, m.student_id, student.full_name AS student_name,
@@ -204,7 +205,7 @@ def list_room_changes(
     elif include_history:
         rows = db.execute(ROOM_CHANGES_SQL + " ORDER BY c.id DESC")
     else:
-        rows = db.execute(ROOM_CHANGES_SQL + " WHERE c.status = 'pending' ORDER BY c.id")
+        rows = db.execute(PENDING_ROOM_CHANGES_SQL)
     return [dict(row) for row in rows]
 
 
