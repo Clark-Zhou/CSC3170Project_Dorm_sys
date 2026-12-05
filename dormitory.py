@@ -48,6 +48,18 @@ MAINTENANCE_SQL = """
     JOIN buildings AS b ON b.id = r.building_id
 """
 
+BILLS_SQL = """
+    SELECT bill.id, bill.student_id, bill.room_id, r.number AS room,
+           b.code AS building, bill.billing_period,
+           bill.water_fee_cents, bill.electricity_fee_cents,
+           bill.water_fee_cents + bill.electricity_fee_cents AS total_fee_cents,
+           bill.status
+    FROM bills AS bill
+    JOIN rooms AS r ON r.id = bill.room_id
+    JOIN buildings AS b ON b.id = r.building_id
+    WHERE bill.student_id = ?
+"""
+
 
 # Create a student account after checking the registration fields.
 def register_student(db: sqlite3.Connection, data: dict) -> dict:
@@ -89,6 +101,55 @@ def authenticate(db: sqlite3.Connection, data: dict) -> dict:
     if account is None or not verify_password(password, account["password_hash"]):
         raise RequestError(401, "The username or password is incorrect.")
     return {field: account[field] for field in ("id", "username", "full_name", "role")}
+
+
+# Fetch an account's current profile without exposing its password hash.
+def get_profile(db: sqlite3.Connection, account_id: int) -> dict:
+    row = db.execute(
+        "SELECT id, username, full_name, phone, role FROM accounts WHERE id = ?",
+        (account_id,),
+    ).fetchone()
+    if row is None:
+        raise RequestError(404, "The account was not found.")
+    return dict(row)
+
+
+# Resolve a username to a student account for administrator operations.
+def get_student_id(db: sqlite3.Connection, username: str) -> int:
+    row = db.execute(
+        "SELECT id FROM accounts WHERE username = ? AND role = 'student'", (username,)
+    ).fetchone()
+    if row is None:
+        raise RequestError(404, "The student account was not found.")
+    return row["id"]
+
+
+# Update only the phone number and return the saved profile.
+def update_phone(db: sqlite3.Connection, account_id: int, phone: object) -> dict:
+    if not isinstance(phone, str):
+        raise RequestError(400, "Enter a valid phone number.")
+    normalized = phone.strip()
+    if re.fullmatch(r"\+?[0-9() -]{1,31}", normalized) is None or not re.search(r"[0-9]", normalized):
+        raise RequestError(400, "Enter a valid phone number.")
+    with db:
+        db.execute("UPDATE accounts SET phone = ? WHERE id = ?", (normalized, account_id))
+        return get_profile(db, account_id)
+
+
+# List a student's bills using the original billed room and optional filters.
+def list_bills(
+    db: sqlite3.Connection, student_id: int, period: str | None, bill_id: int | None
+) -> list[dict]:
+    sql = BILLS_SQL
+    parameters = [student_id]
+    if period is not None:
+        sql += " AND bill.billing_period = ?"
+        parameters.append(period)
+    if bill_id is not None:
+        sql += " AND bill.id = ?"
+        parameters.append(bill_id)
+    sql += " ORDER BY bill.billing_period DESC, bill.id DESC"
+    return [dict(row) for row in db.execute(sql, parameters)]
 
 
 # Return a student's room, current occupancy, and roommate names.

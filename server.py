@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from urllib.parse import parse_qs
 
 import dormitory
 from database import connect_database
@@ -112,7 +113,7 @@ class DormitoryHandler(BaseHTTPRequestHandler):
 
     # Route supported API operations and enforce authentication and role checks.
     def dispatch(self, db: sqlite3.Connection, data: dict) -> tuple[int, dict, str | None]:
-        path = self.path.partition("?")[0]
+        path, _, query = self.path.partition("?")
         route = (self.command, path)
         token = self.session_token()
         if route == ("POST", "/api/register"):
@@ -128,6 +129,24 @@ class DormitoryHandler(BaseHTTPRequestHandler):
         account = self.server.session_account(token)
         if route == ("GET", "/api/session"):
             return 200, {"account": account}, None
+        if route == ("GET", "/api/profile"):
+            return 200, {"profile": dormitory.get_profile(db, account["id"])}, None
+        if route == ("POST", "/api/profile"):
+            return 200, {"profile": dormitory.update_phone(db, account["id"], data.get("phone"))}, None
+        if route == ("GET", "/api/bills"):
+            require_role(account, "student")
+            return 200, {"bills": fetch_bills(db, account["id"], query)}, None
+        student_route = re.fullmatch(r"/api/students/([A-Za-z0-9_]{1,40})/(profile|bills)", path)
+        if student_route is not None:
+            username, resource = student_route.groups()
+            require_role(account, "administrator")
+            student_id = dormitory.get_student_id(db, username)
+            if self.command == "GET" and resource == "profile":
+                return 200, {"profile": dormitory.get_profile(db, student_id)}, None
+            if self.command == "POST" and resource == "profile":
+                return 200, {"profile": dormitory.update_phone(db, student_id, data.get("phone"))}, None
+            if self.command == "GET" and resource == "bills":
+                return 200, {"bills": fetch_bills(db, student_id, query)}, None
         if route == ("GET", "/api/rooms"):
             return 200, {"rooms": dormitory.list_rooms(db)}, None
         if route == ("GET", "/api/assignment"):
@@ -208,6 +227,29 @@ class DormitoryHandler(BaseHTTPRequestHandler):
 def require_role(account: dict, role: str) -> None:
     if account["role"] != role:
         raise RequestError(403, "Your account cannot perform this operation.")
+
+
+# Parse optional period and bill ID filters before querying a student's bills.
+def fetch_bills(db: sqlite3.Connection, student_id: int, query: str) -> list[dict]:
+    try:
+        filters = parse_qs(query, keep_blank_values=True, max_num_fields=16)
+    except ValueError as error:
+        raise RequestError(400, "Too many bill filters.") from error
+    periods = filters.get("period")
+    bill_ids = filters.get("bill_id")
+    period = None
+    bill_id = None
+    if periods is not None:
+        if len(periods) != 1 or re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", periods[0]) is None:
+            raise RequestError(400, "Enter one billing period in YYYY-MM format.")
+        period = periods[0]
+    if bill_ids is not None:
+        if len(bill_ids) != 1 or re.fullmatch(r"[1-9][0-9]{0,18}", bill_ids[0]) is None:
+            raise RequestError(400, "Enter one valid bill ID.")
+        bill_id = int(bill_ids[0])
+        if bill_id > MAX_SQLITE_ID:
+            raise RequestError(400, "Enter one valid bill ID.")
+    return dormitory.list_bills(db, student_id, period, bill_id)
 
 
 # Build a cookie limited to the application and protected from script access.
