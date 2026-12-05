@@ -1,0 +1,9 @@
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Local SQLite databases and sidecar files
+*.sqlite3
+*.sqlite3-*
+/demo-data/
