@@ -1,0 +1,203 @@
+import re
+import sqlite3
+
+from passwords import hash_password, verify_password
+
+
+class RequestError(Exception):
+    # Store an error message and the HTTP status that describes it.
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+ROOMS_SQL = """
+    SELECT r.id, b.code AS building, r.number, r.capacity,
+           count(a.student_id) AS occupancy,
+           r.capacity - count(a.student_id) AS vacancies
+    FROM rooms AS r
+    JOIN buildings AS b ON b.id = r.building_id
+    LEFT JOIN current_assignments AS a ON a.room_id = r.id
+"""
+
+ROOM_CHANGES_SQL = """
+    SELECT c.id, c.student_id, student.full_name AS student_name,
+           c.source_room_id, origin.number AS source_room,
+           origin_building.code AS source_building,
+           c.target_room_id, target.number AS target_room,
+           target_building.code AS target_building,
+           target.capacity - (
+               SELECT count(*) FROM current_assignments WHERE room_id = target.id
+           ) AS target_vacancies,
+           c.status, c.created_at, c.decided_by, c.decided_at
+    FROM room_change_requests AS c
+    JOIN accounts AS student ON student.id = c.student_id
+    JOIN rooms AS origin ON origin.id = c.source_room_id
+    JOIN buildings AS origin_building ON origin_building.id = origin.building_id
+    JOIN rooms AS target ON target.id = c.target_room_id
+    JOIN buildings AS target_building ON target_building.id = target.building_id
+"""
+
+
+# Create a student account after checking the registration fields.
+def register_student(db: sqlite3.Connection, data: dict) -> dict:
+    username = data.get("username")
+    full_name = data.get("full_name")
+    password = data.get("password")
+    if not isinstance(username, str) or re.fullmatch(r"[A-Za-z0-9_]{1,40}", username) is None:
+        raise RequestError(400, "Use 1 to 40 letters, digits, or underscores for the username.")
+    if not isinstance(full_name, str) or not 1 <= len(full_name.strip()) <= 100:
+        raise RequestError(400, "Enter a name between 1 and 100 characters.")
+    if not isinstance(password, str) or not 8 <= len(password) <= 128:
+        raise RequestError(400, "Use a password between 8 and 128 characters.")
+    try:
+        with db:
+            cursor = db.execute(
+                """
+                INSERT INTO accounts (username, password_hash, full_name, role)
+                VALUES (?, ?, ?, 'student')
+                """,
+                (username, hash_password(password), full_name.strip()),
+            )
+    except sqlite3.IntegrityError as error:
+        if error.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+            raise
+        raise RequestError(409, "That username is already in use.") from error
+    return {"id": cursor.lastrowid, "username": username, "full_name": full_name.strip(), "role": "student"}
+
+
+# Check credentials and return the account fields safe to send to the client.
+def authenticate(db: sqlite3.Connection, data: dict) -> dict:
+    username = data.get("username")
+    password = data.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        raise RequestError(400, "Enter a username and password.")
+    account = db.execute(
+        "SELECT id, username, full_name, role, password_hash FROM accounts WHERE username = ?",
+        (username,),
+    ).fetchone()
+    if account is None or not verify_password(password, account["password_hash"]):
+        raise RequestError(401, "The username or password is incorrect.")
+    return {field: account[field] for field in ("id", "username", "full_name", "role")}
+
+
+# Return a student's room, current occupancy, and roommate names.
+def get_assignment(db: sqlite3.Connection, student_id: int) -> dict:
+    with db:
+        db.execute("BEGIN")
+        room = db.execute(
+            ROOMS_SQL
+            + """
+            WHERE r.id = (SELECT room_id FROM current_assignments WHERE student_id = ?)
+            GROUP BY r.id
+            """,
+            (student_id,),
+        ).fetchone()
+        if room is None:
+            return {"assignment": None}
+
+        roommates = db.execute(
+            """
+            SELECT accounts.full_name
+            FROM current_assignments JOIN accounts ON accounts.id = current_assignments.student_id
+            WHERE room_id = ? AND student_id <> ?
+            ORDER BY accounts.full_name, accounts.id
+            """,
+            (room["id"], student_id),
+        )
+        return {"assignment": dict(room), "roommates": [row["full_name"] for row in roommates]}
+
+
+# List every room with its occupancy and number of free beds.
+def list_rooms(db: sqlite3.Connection) -> list[dict]:
+    return [dict(row) for row in db.execute(ROOMS_SQL + " GROUP BY r.id ORDER BY b.code, r.number")]
+
+
+# Check room occupancy and reject a request for a missing or full room.
+def require_available_room(db: sqlite3.Connection, room_id: int) -> None:
+    room = db.execute(ROOMS_SQL + " WHERE r.id = ? GROUP BY r.id", (room_id,)).fetchone()
+    if room is None:
+        raise RequestError(404, "The target room does not exist.")
+    if room["vacancies"] == 0:
+        raise RequestError(409, "The target room is full.")
+
+
+# List a student's own requests or the administrator's pending queue.
+def list_room_changes(db: sqlite3.Connection, account: dict) -> list[dict]:
+    if account["role"] == "student":
+        rows = db.execute(
+            ROOM_CHANGES_SQL + " WHERE c.student_id = ? ORDER BY c.id DESC", (account["id"],)
+        )
+    else:
+        rows = db.execute(ROOM_CHANGES_SQL + " WHERE c.status = 'pending' ORDER BY c.id")
+    return [dict(row) for row in rows]
+
+
+# Record a pending room-change request while leaving the assignment unchanged.
+def submit_room_change(db: sqlite3.Connection, student_id: int, target_room_id: int) -> dict:
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(
+            "SELECT room_id FROM current_assignments WHERE student_id = ?", (student_id,)
+        ).fetchone()
+        if current is None:
+            raise RequestError(409, "A current room assignment is required.")
+        source_room_id = current["room_id"]
+        if source_room_id == target_room_id:
+            raise RequestError(409, "You already occupy that room.")
+        require_available_room(db, target_room_id)
+        pending = db.execute(
+            "SELECT id FROM room_change_requests WHERE student_id = ? AND status = 'pending'",
+            (student_id,),
+        ).fetchone()
+        if pending is not None:
+            raise RequestError(409, "You already have a pending room-change request.")
+        cursor = db.execute(
+            """
+            INSERT INTO room_change_requests (student_id, source_room_id, target_room_id)
+            VALUES (?, ?, ?)
+            """,
+            (student_id, source_room_id, target_room_id),
+        )
+        request = db.execute(ROOM_CHANGES_SQL + " WHERE c.id = ?", (cursor.lastrowid,)).fetchone()
+        return dict(request)
+
+
+# Apply an administrator's decision and update the assignment atomically on approval.
+def decide_room_change(
+    db: sqlite3.Connection, request_id: int, administrator_id: int, decision: str
+) -> dict:
+    status = "approved" if decision == "approve" else "rejected"
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        request = db.execute(
+            ROOM_CHANGES_SQL + " WHERE c.id = ?", (request_id,)
+        ).fetchone()
+        if request is None:
+            raise RequestError(404, "The room-change request does not exist.")
+        if request["status"] == status:
+            return {"request": dict(request), "already_processed": True}
+        if request["status"] != "pending":
+            raise RequestError(409, "This room-change request has already been decided.")
+        if status == "approved":
+            assignment = db.execute(
+                "SELECT room_id FROM current_assignments WHERE student_id = ?",
+                (request["student_id"],),
+            ).fetchone()
+            if assignment is None or assignment["room_id"] != request["source_room_id"]:
+                raise RequestError(409, "The student's current room has changed since submission.")
+            require_available_room(db, request["target_room_id"])
+            db.execute(
+                "UPDATE current_assignments SET room_id = ? WHERE student_id = ?",
+                (request["target_room_id"], request["student_id"]),
+            )
+        db.execute(
+            """
+            UPDATE room_change_requests
+            SET status = ?, decided_by = ?, decided_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (status, administrator_id, request_id),
+        )
+        result = db.execute(ROOM_CHANGES_SQL + " WHERE c.id = ?", (request_id,)).fetchone()
+        return {"request": dict(result), "already_processed": False}

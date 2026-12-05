@@ -1,0 +1,204 @@
+import argparse
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import closing
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+
+import dormitory
+from database import connect_database
+from dormitory import RequestError
+
+
+COOKIE_NAME = "dormitory_session"
+SESSION_SECONDS = 8 * 60 * 60
+MAX_JSON_BYTES = 16 * 1024
+MAX_SQLITE_ID = 2**63 - 1
+
+
+class DormitoryServer(ThreadingHTTPServer):
+    # Store the database path and session state for HTTP request handlers.
+    def __init__(self, port: int, database: Path) -> None:
+        self.database = database
+        self.sessions: dict[str, tuple[dict, float]] = {}
+        self.session_lock = Lock()
+        super().__init__(("127.0.0.1", port), DormitoryHandler)
+
+    # Replace any previous session with a new token for the authenticated account.
+    def start_session(self, previous_token: str, account: dict) -> str:
+        now = monotonic()
+        token = secrets.token_urlsafe(32)
+        with self.session_lock:
+            self.sessions = {
+                key: session for key, session in self.sessions.items() if session[1] > now
+            }
+            self.sessions.pop(previous_token, None)
+            self.sessions[token] = (account, now + SESSION_SECONDS)
+        return token
+
+    # Return the account associated with a valid session token.
+    def session_account(self, token: str) -> dict:
+        with self.session_lock:
+            session = self.sessions.get(token)
+            if session is not None and session[1] > monotonic():
+                return session[0]
+            self.sessions.pop(token, None)
+        raise RequestError(401, "Sign in to continue.")
+
+    # Revoke a session so its token can no longer authenticate requests.
+    def end_session(self, token: str) -> None:
+        with self.session_lock:
+            self.sessions.pop(token, None)
+
+
+class DormitoryHandler(BaseHTTPRequestHandler):
+    server: DormitoryServer
+
+    # Handle a GET request without reading a request body.
+    def do_GET(self) -> None:
+        self.handle_api()
+
+    # Handle a POST request with a JSON body.
+    def do_POST(self) -> None:
+        self.handle_api()
+
+    # Route a request and return a consistent response for expected failures.
+    def handle_api(self) -> None:
+        try:
+            data = self.read_json() if self.command == "POST" else {}
+            with closing(connect_database(self.server.database)) as db:
+                status, result, cookie = self.dispatch(db, data)
+        except RequestError as error:
+            status, result, cookie = error.status, {"error": str(error)}, None
+        except UnicodeError:
+            status, result, cookie = 400, {"error": "Unsupported text encoding."}, None
+        except sqlite3.Error as error:
+            self.log_error("SQLite request failed: %s", error)
+            status, result, cookie = 503, {"error": "The database operation failed."}, None
+        self.send_json(status, result, cookie)
+
+    # Read one size-limited JSON object from the request.
+    def read_json(self) -> dict:
+        if self.headers.get_content_type() != "application/json":
+            raise RequestError(415, "Send an application/json request.")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as error:
+            raise RequestError(400, "Invalid request length.") from error
+        if length > MAX_JSON_BYTES:
+            raise RequestError(413, "The request is too large.")
+        if length <= 0:
+            raise RequestError(400, "A JSON request body is required.")
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, RecursionError) as error:
+            raise RequestError(400, "Invalid JSON body.") from error
+        if not isinstance(data, dict):
+            raise RequestError(400, "Send a JSON object.")
+        return data
+
+    # Extract the session token from the request cookie.
+    def session_token(self) -> str:
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookie[COOKIE_NAME].value if COOKIE_NAME in cookie else ""
+
+    # Route supported API operations and enforce authentication and role checks.
+    def dispatch(self, db: sqlite3.Connection, data: dict) -> tuple[int, dict, str | None]:
+        path = self.path.partition("?")[0]
+        route = (self.command, path)
+        token = self.session_token()
+        if route == ("POST", "/api/register"):
+            return 201, {"account": dormitory.register_student(db, data)}, None
+        if route == ("POST", "/api/login"):
+            account = dormitory.authenticate(db, data)
+            token = self.server.start_session(token, account)
+            return 200, {"account": account}, session_cookie(token, SESSION_SECONDS)
+        if route == ("POST", "/api/logout"):
+            self.server.end_session(token)
+            return 200, {"signed_out": True}, session_cookie("", 0)
+
+        account = self.server.session_account(token)
+        if route == ("GET", "/api/session"):
+            return 200, {"account": account}, None
+        if route == ("GET", "/api/rooms"):
+            return 200, {"rooms": dormitory.list_rooms(db)}, None
+        if route == ("GET", "/api/assignment"):
+            require_role(account, "student")
+            return 200, dormitory.get_assignment(db, account["id"]), None
+        if route == ("GET", "/api/room-changes"):
+            return 200, {"requests": dormitory.list_room_changes(db, account)}, None
+        if route == ("POST", "/api/room-changes"):
+            require_role(account, "student")
+            room_id = data.get("target_room_id")
+            if type(room_id) is not int or not 1 <= room_id <= MAX_SQLITE_ID:
+                raise RequestError(400, "Enter a valid target room ID.")
+            request = dormitory.submit_room_change(db, account["id"], room_id)
+            return 201, {"request": request}, None
+        decision_route = re.fullmatch(r"/api/room-changes/([1-9][0-9]{0,18})/decision", path)
+        if self.command == "POST" and decision_route:
+            require_role(account, "administrator")
+            request_id = int(decision_route[1])
+            if request_id > MAX_SQLITE_ID:
+                raise RequestError(400, "Enter a valid request ID.")
+            decision = data.get("decision")
+            if decision not in ("approve", "reject"):
+                raise RequestError(400, "Choose approve or reject.")
+            return 200, dormitory.decide_room_change(db, request_id, account["id"], decision), None
+        raise RequestError(404, "This API route does not exist.")
+
+    # Send a JSON response and set or clear the session cookie when needed.
+    def send_json(self, status: int, data: dict, cookie: str | None = None) -> None:
+        payload = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+# Reject operations that are reserved for a different role.
+def require_role(account: dict, role: str) -> None:
+    if account["role"] != role:
+        raise RequestError(403, "Your account cannot perform this operation.")
+
+
+# Build a cookie limited to the application and protected from script access.
+def session_cookie(token: str, max_age: int) -> str:
+    return f"{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
+
+
+# Validate the database and run the local HTTP server.
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the dormitory HTTP API.")
+    parser.add_argument("database", type=Path, help="Path to an initialized SQLite database.")
+    parser.add_argument("--port", type=int, default=8000, help="Local HTTP port (default: 8000).")
+    args = parser.parse_args()
+    if not args.database.is_file():
+        parser.error("Initialize the database before starting the server.")
+    if not 1 <= args.port <= 65535:
+        parser.error("The port must be between 1 and 65535.")
+    try:
+        with closing(connect_database(args.database)) as db:
+            db.execute("SELECT id FROM accounts LIMIT 0")
+        with DormitoryServer(args.port, args.database) as server:
+            print(f"Serving the dormitory API on http://127.0.0.1:{args.port}", flush=True)
+            server.serve_forever()
+    except (OSError, sqlite3.Error) as error:
+        parser.exit(1, f"Could not start the server: {error}\n")
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
