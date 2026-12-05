@@ -193,12 +193,16 @@ def require_available_room(db: sqlite3.Connection, room_id: int) -> None:
         raise RequestError(409, "The target room is full.")
 
 
-# List a student's own requests or the administrator's pending queue.
-def list_room_changes(db: sqlite3.Connection, account: dict) -> list[dict]:
+# List a student's requests or the administrator's queue and optional history.
+def list_room_changes(
+    db: sqlite3.Connection, account: dict, include_history: bool = False
+) -> list[dict]:
     if account["role"] == "student":
         rows = db.execute(
             ROOM_CHANGES_SQL + " WHERE c.student_id = ? ORDER BY c.id DESC", (account["id"],)
         )
+    elif include_history:
+        rows = db.execute(ROOM_CHANGES_SQL + " ORDER BY c.id DESC")
     else:
         rows = db.execute(ROOM_CHANGES_SQL + " WHERE c.status = 'pending' ORDER BY c.id")
     return [dict(row) for row in rows]

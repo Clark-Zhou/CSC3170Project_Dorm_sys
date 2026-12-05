@@ -16,6 +16,12 @@ from database import connect_database
 from dormitory import RequestError
 
 
+WEB_DIR = Path(__file__).with_name("web")
+WEB_ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/app.css": ("app.css", "text/css"),
+    "/app.js": ("app.js", "text/javascript"),
+}
 COOKIE_NAME = "dormitory_session"
 SESSION_SECONDS = 8 * 60 * 60
 MAX_JSON_BYTES = 16 * 1024
@@ -60,9 +66,27 @@ class DormitoryServer(ThreadingHTTPServer):
 class DormitoryHandler(BaseHTTPRequestHandler):
     server: DormitoryServer
 
-    # Handle a GET request without reading a request body.
+    # Serve a known frontend asset or route a GET request to the API.
     def do_GET(self) -> None:
-        self.handle_api()
+        asset = WEB_ASSETS.get(self.path.partition("?")[0])
+        if asset is None:
+            self.handle_api()
+        else:
+            self.send_asset(*asset)
+
+    # Serve only the frontend files listed in the asset map.
+    def send_asset(self, filename: str, content_type: str) -> None:
+        try:
+            payload = (WEB_DIR / filename).read_bytes()
+        except OSError:
+            self.send_error(404, "Frontend file not found.")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(payload)
 
     # Handle a POST request with a JSON body.
     def do_POST(self) -> None:
@@ -153,7 +177,8 @@ class DormitoryHandler(BaseHTTPRequestHandler):
             require_role(account, "student")
             return 200, dormitory.get_assignment(db, account["id"]), None
         if route == ("GET", "/api/room-changes"):
-            return 200, {"requests": dormitory.list_room_changes(db, account)}, None
+            include_history = query == "status=all"
+            return 200, {"requests": dormitory.list_room_changes(db, account, include_history)}, None
         if route == ("POST", "/api/room-changes"):
             require_role(account, "student")
             room_id = data.get("target_room_id")
@@ -271,7 +296,7 @@ def main() -> None:
         with closing(connect_database(args.database)) as db:
             db.execute("SELECT id FROM accounts LIMIT 0")
         with DormitoryServer(args.port, args.database) as server:
-            print(f"Serving the dormitory API on http://127.0.0.1:{args.port}", flush=True)
+            print(f"Serving the dormitory portal on http://127.0.0.1:{args.port}", flush=True)
             server.serve_forever()
     except (OSError, sqlite3.Error) as error:
         parser.exit(1, f"Could not start the server: {error}\n")
