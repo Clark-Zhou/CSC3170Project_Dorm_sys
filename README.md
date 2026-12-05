@@ -72,4 +72,6 @@ python seed.py example-after-registration demo-data/example.sqlite3
 
 数据库把账号、楼栋、房间、当前分配、换宿申请、账单和报修存为七张表。每个学生最多一条当前分配，入住人数由分配记录查询得出。换宿审批在同一个事务中更新决定和分配。账单与报修各自保存原房间，换宿不会改写这些历史记录。
 
+运行 `python -B query_analysis.py` 可复现管理员待审队列在添加索引前后的查询计划。脚本会在临时目录生成并自动清理实验数据库。实测输出和讲解要点见 [查询计划分析](docs/query-analysis.md)。
+
 课程原文对应关系见 [需求与限制](docs/requirements.md)，实施安排见 [项目计划](docs/project-plan.md)。
