@@ -38,6 +38,16 @@ ROOM_CHANGES_SQL = """
     JOIN buildings AS target_building ON target_building.id = target.building_id
 """
 
+MAINTENANCE_SQL = """
+    SELECT m.id, m.student_id, student.full_name AS student_name,
+           m.room_id, r.number AS room, b.code AS building,
+           m.issue, m.status, m.created_at
+    FROM maintenance_requests AS m
+    JOIN accounts AS student ON student.id = m.student_id
+    JOIN rooms AS r ON r.id = m.room_id
+    JOIN buildings AS b ON b.id = r.building_id
+"""
+
 
 # Create a student account after checking the registration fields.
 def register_student(db: sqlite3.Connection, data: dict) -> dict:
@@ -201,3 +211,112 @@ def decide_room_change(
         )
         result = db.execute(ROOM_CHANGES_SQL + " WHERE c.id = ?", (request_id,)).fetchone()
         return {"request": dict(result), "already_processed": False}
+
+
+# List maintenance records visible to the student or administrator.
+def list_maintenance_requests(db: sqlite3.Connection, student_id: int | None) -> list[dict]:
+    if student_id is None:
+        rows = db.execute(MAINTENANCE_SQL + " ORDER BY m.id DESC")
+    else:
+        rows = db.execute(
+            MAINTENANCE_SQL + " WHERE m.student_id = ? ORDER BY m.id DESC", (student_id,)
+        )
+    return [dict(row) for row in rows]
+
+
+# Fetch a maintenance request, limiting student access to their own records.
+def get_maintenance_request(
+    db: sqlite3.Connection, request_id: int, student_id: int | None
+) -> dict:
+    sql = MAINTENANCE_SQL + " WHERE m.id = ?"
+    parameters = (request_id,)
+    if student_id is not None:
+        sql += " AND m.student_id = ?"
+        parameters = (request_id, student_id)
+    row = db.execute(sql, parameters).fetchone()
+    if row is None:
+        raise RequestError(404, "The maintenance request was not found.")
+    return dict(row)
+
+
+# Normalize and validate a maintenance issue before storing it.
+def validate_maintenance_issue(issue: object) -> str:
+    if not isinstance(issue, str) or not 1 <= len(issue.strip()) <= 1000:
+        raise RequestError(400, "Enter an issue between 1 and 1000 characters.")
+    return issue.strip()
+
+
+# Find an open request for the same student, room, and description.
+def find_open_maintenance_request(
+    db: sqlite3.Connection, student_id: int, room_id: int, issue: str
+) -> int | None:
+    row = db.execute(
+        """
+        SELECT id
+        FROM maintenance_requests
+        WHERE student_id = ? AND room_id = ? AND issue = ?
+            AND status IN ('pending', 'in_progress')
+        """,
+        (student_id, room_id, issue),
+    ).fetchone()
+    return row["id"] if row is not None else None
+
+
+# Submit a report for the student's current room or return the existing open report.
+def submit_maintenance_request(
+    db: sqlite3.Connection, student_id: int, room_id: int, issue: object
+) -> dict:
+    description = validate_maintenance_issue(issue)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        assignment = db.execute(
+            "SELECT room_id FROM current_assignments WHERE student_id = ?", (student_id,)
+        ).fetchone()
+        if assignment is None or assignment["room_id"] != room_id:
+            raise RequestError(409, "New reports must be for your current room.")
+        existing = find_open_maintenance_request(db, student_id, room_id, description)
+        if existing is not None:
+            return {"request": get_maintenance_request(db, existing, student_id), "duplicate": True}
+        cursor = db.execute(
+            "INSERT INTO maintenance_requests (student_id, room_id, issue) VALUES (?, ?, ?)",
+            (student_id, room_id, description),
+        )
+        return {
+            "request": get_maintenance_request(db, cursor.lastrowid, student_id),
+            "duplicate": False,
+        }
+
+
+# Change the description of a student's pending report while keeping its room and ID.
+def edit_maintenance_request(
+    db: sqlite3.Connection, student_id: int, request_id: int, issue: object
+) -> dict:
+    description = validate_maintenance_issue(issue)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        request = get_maintenance_request(db, request_id, student_id)
+        if request["status"] != "pending":
+            raise RequestError(409, "Only pending maintenance requests can be edited.")
+        existing = find_open_maintenance_request(db, student_id, request["room_id"], description)
+        if existing is not None and existing != request_id:
+            raise RequestError(409, "Another open request already reports this issue.")
+        db.execute("UPDATE maintenance_requests SET issue = ? WHERE id = ?", (description, request_id))
+        return get_maintenance_request(db, request_id, student_id)
+
+
+# Advance a maintenance request by one step or return its current state on a retry.
+def update_maintenance_status(
+    db: sqlite3.Connection, request_id: int, status: object
+) -> dict:
+    if status not in ("in_progress", "completed"):
+        raise RequestError(400, "Choose in_progress or completed.")
+    previous = "pending" if status == "in_progress" else "in_progress"
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        request = get_maintenance_request(db, request_id, None)
+        if request["status"] == status:
+            return request
+        if request["status"] != previous:
+            raise RequestError(409, "This maintenance status change is out of order.")
+        db.execute("UPDATE maintenance_requests SET status = ? WHERE id = ?", (status, request_id))
+        return get_maintenance_request(db, request_id, None)

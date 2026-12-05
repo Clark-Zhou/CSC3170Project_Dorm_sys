@@ -152,6 +152,43 @@ class DormitoryHandler(BaseHTTPRequestHandler):
             if decision not in ("approve", "reject"):
                 raise RequestError(400, "Choose approve or reject.")
             return 200, dormitory.decide_room_change(db, request_id, account["id"], decision), None
+        if path == "/api/maintenance-requests" or path.startswith("/api/maintenance-requests/"):
+            status, result = self.dispatch_maintenance(db, path, account, data)
+            return status, result, None
+        raise RequestError(404, "This API route does not exist.")
+
+    # Route maintenance requests and restrict each action to its permitted role.
+    def dispatch_maintenance(
+        self, db: sqlite3.Connection, path: str, account: dict, data: dict
+    ) -> tuple[int, dict]:
+        student_id = account["id"] if account["role"] == "student" else None
+        if path == "/api/maintenance-requests":
+            if self.command == "GET":
+                return 200, {"requests": dormitory.list_maintenance_requests(db, student_id)}
+
+            require_role(account, "student")
+            room_id = data.get("room_id")
+            if type(room_id) is not int or not 1 <= room_id <= MAX_SQLITE_ID:
+                raise RequestError(400, "Enter a valid room ID.")
+            result = dormitory.submit_maintenance_request(db, account["id"], room_id, data.get("issue"))
+            return (200 if result["duplicate"] else 201), result
+
+        match = re.fullmatch(r"/api/maintenance-requests/([1-9][0-9]{0,18})(?:/(issue|status))?", path)
+        if match is not None:
+            request_id = int(match[1])
+            if request_id > MAX_SQLITE_ID:
+                raise RequestError(400, "Enter a valid request ID.")
+            action = match[2]
+            if self.command == "GET" and action is None:
+                return 200, {"request": dormitory.get_maintenance_request(db, request_id, student_id)}
+            if self.command == "POST" and action == "issue":
+                require_role(account, "student")
+                request = dormitory.edit_maintenance_request(db, account["id"], request_id, data.get("issue"))
+                return 200, {"request": request}
+            if self.command == "POST" and action == "status":
+                require_role(account, "administrator")
+                request = dormitory.update_maintenance_status(db, request_id, data.get("status"))
+                return 200, {"request": request}
         raise RequestError(404, "This API route does not exist.")
 
     # Send a JSON response and set or clear the session cookie when needed.
