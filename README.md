@@ -1,12 +1,12 @@
 # CSC3170 Campus Housing
 
-CSC3170 课程项目，提供学生和宿舍管理员使用的英文网页。学生可以注册、查看住宿与室友、申请换宿、查询水电账单和提交报修。管理员可以管理学生联系方式、审批换宿、查看房间余位与缴费状态，并处理报修。
+A campus housing portal for students and dormitory administrators. Students can register, see their room and roommates, request a room change, view utility bills, and report maintenance issues. Administrators can review room changes, check occupancy and payment status, update student contact details, and process maintenance requests.
 
-## 本地启动
+## Run locally
 
-建议使用 Python 3.13。项目已在 Python 3.13.4 和 SQLite 3.49.1 上验证。服务端使用 Python 标准库，网页使用原生 HTML、CSS 和 JavaScript。无需安装 Python 第三方依赖、构建前端或单独启动数据库服务。
+Use Python 3.13 and a modern browser. The project was verified with Python 3.13.4 and its bundled SQLite 3.49.1. The server uses the Python standard library, and the browser client uses HTML, CSS, and JavaScript. There are no packages to install or frontend assets to build.
 
-在项目根目录打开 PowerShell，创建 Demo 数据库并启动服务：
+From the project root, run these PowerShell commands to prepare the Test Set and start the portal.
 
 ```powershell
 New-Item -ItemType Directory -Force demo-data
@@ -14,31 +14,29 @@ python seed.py demo demo-data/demo.sqlite3
 python server.py demo-data/demo.sqlite3
 ```
 
-打开 [本地门户](http://127.0.0.1:8000)。可用普通窗口和无痕窗口分别登录两个角色，保持会话独立。
+Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for one role and a private window for the other so that their sessions stay separate.
 
-| 角色 | 用户名 | 演示密码 |
+| Role | Username | Demo password |
 | --- | --- | --- |
-| 学生 Xuesheng Zhen | `zhen001` | `Zhen12345` |
-| 管理员 Laoshi Jia | `jia001` | `Jia12345` |
+| Student, Xuesheng Zhen | `zhen001` | `Zhen12345` |
+| Administrator, Laoshi Jia | `jia001` | `Jia12345` |
 
-关闭服务时，在运行 `server.py` 的终端按 `Ctrl+C`。再次使用同一数据库时只需执行启动命令。若 8000 端口已被占用，可用 `python server.py demo-data/demo.sqlite3 --port 8001`，然后打开 [8001 端口的门户](http://127.0.0.1:8001)。
+Press **Ctrl+C** in the server terminal to stop it. To reopen an existing database, run only the server command. If port 8000 is busy, run `python server.py demo-data/demo.sqlite3 --port 8001` and open the [portal on port 8001](http://127.0.0.1:8001).
 
-## 复现课程用例
+## Reproduce the course cases
 
-### Test Set 录屏
+### Test Set for the recording
 
-Demo 数据把学生放在满员的 201，202 剩一个空床，203 满员，且已有属于 201 的待处理报修 R501。录屏时按 [Test Set 第 3 页](<3170_TestSet(2).pdf>) 的顺序操作。
+The student starts in room 201, which is full. Room 202 has one free bed, room 203 is full, and maintenance request R501 is pending for room 201.
 
-1. 学生登录并查看当前住宿，依次申请 201、203 和 202。前两次分别显示已住当前房间和目标房间已满。申请 202 后记下编号，待审期间仍住 201。
-2. 学生在 **Maintenance** 再次提交 `Ceiling light does not work`，然后打开返回的 R501。
-3. 管理员登录，在 **Room changes** 批准该申请，再在 **Decision history** 点击 **Repeat approval**。
-4. 管理员在 **Maintenance** 对 R501 依次点击 **Start work** 和 **Complete**，然后到 **Room status** 确认三个房间的入住数为 **3/4、4/4、4/4**。R501 仍关联 201。
+1. **D-U1–D-U5.** Sign in as the student and check the current assignment. In **Room changes**, request 201, then 203, then 202. The portal should explain that the student already occupies 201 and that 203 is full. Note the request ID returned for 202 and confirm the assignment stays in 201 while the request is pending.
+2. **D-U6–D-U7.** In **Maintenance**, submit `Ceiling light does not work` again. The portal should return R501. Open that record and verify that it is pending for room 201.
+3. **D-A1–D-A3.** Sign in as the administrator. Approve the student's application in **Room changes**, then select **Repeat approval** in **Decision history**. The second approval should return the existing decision.
+4. **D-A4–D-A6.** In **Maintenance**, select **Start work** and then **Complete** for R501. In **Room status**, verify that 201, 202, and 203 have occupancies of **3/4, 4/4, and 4/4**. The student's only current assignment is 202. R501 is completed and still belongs to 201. [Test Set, page 3](<3170_TestSet(2).pdf>)
 
-视频最长 6 分钟，使用英文口头讲解。D-U3 说明如何读取当前分配，D-U5 展示申请 SQL，D-A2 展示审批 SQL 和事务边界。[Test Set 第 1–3 页](<3170_TestSet(2).pdf>)
+### Example Set for functional testing
 
-### Example Set 自测
-
-用单独的数据库文件准备 101–103 和管理员账号：
+Stop any server using port 8000, then prepare a separate database for rooms 101–103 and the administrator account.
 
 ```powershell
 New-Item -ItemType Directory -Force demo-data
@@ -46,32 +44,63 @@ python seed.py example demo-data/example.sqlite3
 python server.py demo-data/example.sqlite3
 ```
 
-在网页点 **Create a student account**，按 D01 注册 `zhen001`。注册完成后，在另一个位于项目根目录的终端执行：
+On the sign-in page, select **Create a student account** and complete D01 with the student credentials above. Before signing in, run this command from a second terminal at the project root. It adds the Room 101 assignment and bill B01 for the newly registered account, as specified in the Example Set.
 
 ```powershell
 python seed.py example-after-registration demo-data/example.sqlite3
 ```
 
-继续按顺序运行 D02–D20。学生应能看到 101 的入住数为 4/4，账期 `2026-10` 的 B01 合计 ¥60、状态未缴。跑完标准流程后，为四个边界用例分别准备各自的起始状态。[Example Set 第 1–3 页](3170_ExampleSet.pdf)
+Continue with D02–D20. Before approval, the student should see room 101 at **4/4** and B01 for `2026-10`, totaling **CNY 60** and marked unpaid. After approval, the student should see room 102 as their only current assignment. B01 and the original maintenance request should still refer to room 101. [Example Set, pages 1–3](3170_ExampleSet.pdf)
 
-### 重置与文件位置
+For the four boundary cases, start from independent copies of the completed Example Set database. Stop the server before making the copies and run one case per copy.
 
-`seed.py` 和 `server.py` 都使用命令中指定的数据库路径。新一轮演示可将两条命令中的路径一起改成 `demo-data/demo-retake.sqlite3`。新建模式会拒绝覆盖已有文件，Example Set 注册后的导入命令可以重复执行。若只需要空表，运行 `python database.py demo-data/empty.sqlite3`。本地数据库和 `demo-data/` 目录由 Git 忽略。
-
-## 架构与项目文件
-
-浏览器通过本机 HTTP 访问 Python 服务端，由服务端检查会话和角色权限、执行 SQLite 查询并返回 JSON。网页和 API 使用同一个地址。
-
-| 文件 | 用途 |
+| Case | Input and expected result |
 | --- | --- |
-| [server.py](server.py) | 本地 HTTP 服务、页面资源、API 路由与登录会话 |
-| [dormitory.py](dormitory.py) | 业务规则、SQL 和事务 |
-| [schema.sql](schema.sql) 与 [database.py](database.py) | 表结构、外键与数据库初始化 |
-| [seed.py](seed.py) | Test Set 与 Example Set 种子数据 |
-| [web/](web/) | 学生与管理员的浏览器界面 |
+| D-E1 | As a student assigned to 102, request 102. The attempt should leave the assignment unchanged and create no actionable request. |
+| D-E2 | Request full room 103. The attempt should leave the assignment unchanged and room 103 at 4/4. |
+| D-E3 | In room 102, create a report for `Tap is leaking`, then submit the same issue again. The second submission should return the original open report. |
+| D-E4 | Repeat approval of the already approved move to 102. The student should still have one current assignment, with rooms 101 and 102 at 3/4 and 4/4. |
 
-数据库把账号、楼栋、房间、当前分配、换宿申请、账单和报修存为七张表。每个学生最多一条当前分配，入住人数由分配记录查询得出。换宿审批在同一个事务中更新决定和分配。账单与报修各自保存原房间，换宿不会改写这些历史记录。
+Check the browser feedback and the stored rows in `current_assignments`, `room_change_requests`, `maintenance_requests`, and `bills` as applicable. Failed and repeated operations should preserve the expected row counts and state.
 
-运行 `python -B query_analysis.py` 可复现管理员待审队列在添加索引前后的查询计划。脚本会在临时目录生成并自动清理实验数据库。实测输出和讲解要点见 [查询计划分析](docs/query-analysis.md)。
+### Reset and repeat
 
-课程原文对应关系见 [需求与限制](docs/requirements.md)，实施安排见 [项目计划](docs/project-plan.md)。
+Both `seed.py` and `server.py` use the database path passed on the command line. To start a new run, choose a fresh filename such as `demo-data/demo-retake.sqlite3` and use it in both commands. The `demo` and `example` commands protect existing files from overwrite. The post-registration command can be rerun safely after B01 has been added. To create an empty database, run `python database.py demo-data/empty.sqlite3` after creating the parent directory.
+
+## Architecture and database
+
+The browser and Python server run as separate processes and communicate over local HTTP. The server serves the frontend, checks sessions and roles, and is responsible for application access to SQLite.
+
+| File | Responsibility |
+| --- | --- |
+| [server.py](server.py) | Local HTTP server, static files, API routes, and sessions |
+| [dormitory.py](dormitory.py) | Business rules, application SQL, and transactions |
+| [schema.sql](schema.sql) and [database.py](database.py) | Tables, integrity constraints, and database initialization |
+| [seed.py](seed.py) | Test Set and Example Set fixtures |
+| [web/](web/) | Browser interface for both roles |
+
+The schema uses separate tables for accounts, buildings, rooms, current assignments, room-change requests, bills, and maintenance requests. A student can have at most one current assignment. Occupancy is calculated from assignments, so moving a student updates both room counts without storing a separate counter. Approval checks availability and updates the request and assignment in one transaction. Bills and maintenance requests keep their original room references. Partial unique indexes enforce one pending room change per student and one open report per student, room, and issue.
+
+### Representative SQL queries
+
+| Query | Purpose and expected result |
+| --- | --- |
+| Current assignment | Join room and building data, aggregate occupancy, and load roommate names from current assignments. Before the Test Set approval, the student sees room 201 at 4/4 and three roommates. |
+| Room status | Use a left join and aggregation to report occupied and free beds for every room, including empty rooms. After the Test Set approval, rooms 201–203 show 1, 0, and 0 free beds. |
+| Pending room changes | Join each pending request to its student, source room, and target room. A correlated count gives the target's current free beds. Before approval, the request for room 202 appears with one free bed. |
+
+### Query-plan comparison
+
+```powershell
+python -B query_analysis.py
+```
+
+The script compares the actual pending-queue query with and without a candidate partial index in a temporary database. On SQLite 3.49.1, adding the index removed the temporary sort. Both runs returned the same 32 pending rows in the same order. The script cleans up the database automatically. [Query-plan analysis notes](docs/query-analysis.md)
+
+## Recording and submission
+
+Use the final code for the recording. Keep the video within **six minutes** and explain the workflow in English. For D-U3, show how the server reads the current assignment. For D-U5, show the SQL that records and tracks a pending application. For D-A2, show the approval SQL and explain the affected tables and transaction boundary. Show the separate browser and Python processes, then trace one request through HTTP, Python, and SQLite. The query-plan comparison can be the final segment. [Test Set, pages 1–3](<3170_TestSet(2).pdf>)
+
+Submit one package to Blackboard with the source code, setup and initialization files, and the demo video. Leave generated databases, `demo-data/`, and Python caches out of the archive. [Project specification, pages 1 and 7](<Project_CSC3170_2026_preview(1).pdf>)
+
+See the [requirements summary](docs/requirements.md) and [project plan](docs/project-plan.md) for the course requirements and implementation milestones. Both documents are in Chinese.
