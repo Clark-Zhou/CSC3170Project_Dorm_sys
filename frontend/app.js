@@ -22,6 +22,8 @@ const statusNames = {
   in_progress: "In progress", completed: "Completed", paid: "Paid", unpaid: "Unpaid",
 };
 const currency = new Intl.NumberFormat("en", { style: "currency", currency: "CNY" });
+const noticeTimers = new WeakMap();
+const SUCCESS_NOTICE_MS = 8000;
 
 // Find a fixed element in the page shell.
 function element(id) {
@@ -63,12 +65,29 @@ async function api(path, data) {
   return result;
 }
 
-// Show or clear feedback without rebuilding the surrounding form.
+// Clear feedback and cancel any timer attached to it.
+function hideNotice(notice) {
+  clearTimeout(noticeTimers.get(notice));
+  noticeTimers.delete(notice);
+  notice.hidden = true;
+  notice.querySelector(".notice-text").textContent = "";
+}
+
+// Show feedback and schedule dismissal for successful outcomes.
 function setNotice(id, message = "", error = false) {
   const notice = element(id);
-  notice.textContent = message;
-  notice.hidden = !message;
+  hideNotice(notice);
+  if (!message) return;
   notice.classList.toggle("error", error);
+  notice.hidden = false;
+  notice.querySelector(".notice-text").textContent = message;
+  if (!error) noticeTimers.set(notice, setTimeout(hideNotice, SUCCESS_NOTICE_MS, notice));
+}
+
+// Dismiss the feedback selected by the user.
+function dismissNotice(event) {
+  const button = event.target.closest("[data-dismiss-notice]");
+  if (button) hideNotice(button.closest(".notice"));
 }
 
 // Open the sign-in screen and discard private data from the previous session.
@@ -249,7 +268,7 @@ function transferTable(requests, administrator, showRetry = false) {
       actions = `<button data-decision="approve" data-id="${request.id}">Approve</button>
         <button class="secondary" data-decision="reject" data-id="${request.id}">Reject</button>`;
     } else if (administrator && showRetry && request.status === "approved") {
-      actions = `<button class="secondary" data-decision="approve" data-id="${request.id}">Repeat approval</button>`;
+      actions = `<button class="secondary" data-decision="approve" data-id="${request.id}">Approve</button>`;
     }
     rows += `<tr><td>A${request.id}</td>${administrator ? `<td>${escapeHtml(request.student_name)}</td>` : ""}
       <td>${escapeHtml(request.source_building)} · ${escapeHtml(request.source_room)}</td>
@@ -405,7 +424,10 @@ async function studentRecordsView() {
     return lookup + panel("Student profile", profileForm(profile, "student-phone"))
       + panel("Student bills", billsTable(bills));
   } catch (error) {
-    return lookup + `<p class="notice error" role="status">${escapeHtml(error.message)}</p>`;
+    return lookup + `<div class="notice error">
+      <p class="notice-text" role="status">${escapeHtml(error.message)}</p>
+      <button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss message">×</button>
+    </div>`;
   }
 }
 
@@ -588,6 +610,7 @@ element("content").addEventListener("submit", submitWorkspace);
 element("report-dialog").addEventListener("submit", submitReportEdit);
 element("refresh").addEventListener("click", refreshView);
 element("sign-out").addEventListener("click", signOut);
+document.addEventListener("click", dismissNotice);
 window.addEventListener("focus", checkActiveSession);
 document.addEventListener("visibilitychange", checkActiveSession);
 start();

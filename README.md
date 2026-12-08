@@ -74,8 +74,10 @@ The student starts in room 201, which is full. Room 202 has one free bed, room 2
 
 1. **D-U1–D-U5.** Sign in as the student and check the current assignment. In **Room changes**, request 201, then 203, then 202. The portal should explain that the student already occupies 201 and that 203 is full. Note the request ID returned for 202 and confirm the assignment stays in 201 while the request is pending.
 2. **D-U6–D-U7.** In **Maintenance**, submit `Ceiling light does not work` again. The portal should return R501. Open that record and verify that it is pending for room 201.
-3. **D-A1–D-A3.** Sign in as the administrator. Approve the student's application in **Room changes**, then select **Repeat approval** in **Decision history**. The second approval should return the existing decision.
+3. **D-A1–D-A3.** Sign in as the administrator. Select **Approve** in **Room changes**, then select **Approve** again for the same request in **Decision history**. The second approval should report that the request was already approved.
 4. **D-A4–D-A6.** In **Maintenance**, select **Start work** and then **Complete** for R501. In **Room status**, verify that 201, 202, and 203 have occupancies of **3/4, 4/4, and 4/4**. The student's only current assignment is 202. R501 is completed and still belongs to 201. [Test Set, page 3](<3170_TestSet(2).pdf>)
+
+Success messages dismiss automatically after about eight seconds. Error messages stay visible until dismissed or cleared by another action or page change. Use the dismiss button to close either type immediately.
 
 ### Example Set for functional testing
 
