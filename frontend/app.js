@@ -215,18 +215,28 @@ function table(headings, rows, empty) {
   return `<div class="table-scroll" tabindex="0"><table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-// Load the current room and show the student's roommates and available actions.
+// Show the student's assignment, roommates, and the occupancy of other rooms.
 async function studentOverview() {
-  const { assignment, roommates } = await api("assignment");
-  if (!assignment) return panel("Current assignment", '<p class="empty">You do not have a room assignment yet.</p>');
+  const [{ assignment, roommates }, { rooms }] = await Promise.all([
+    api("assignment"), api("rooms"),
+  ]);
+  const availability = panel("Room availability", roomTable(rooms, assignment?.id));
+  if (!assignment) {
+    return panel("Current assignment", '<p class="empty">You do not have a room assignment yet.</p>')
+      + availability;
+  }
   let names = "";
   for (const name of roommates) names += `<li>${escapeHtml(name)}</li>`;
-  return `<section class="room-hero" aria-label="Current assignment">
-    <div><p>Current assignment</p><h2>Room ${escapeHtml(assignment.number)}</h2><p>Building ${escapeHtml(assignment.building)}</p></div>
-    <p class="room-capacity">${assignment.occupancy} of ${assignment.capacity} beds occupied</p>
-  </section><div class="split">
+  return `<div class="split">
+    <section class="room-hero" aria-label="Current assignment">
+      <div><p>Current assignment</p><h2>Room ${escapeHtml(assignment.number)}</h2><p>Building ${escapeHtml(assignment.building)}</p></div>
+      <p class="room-capacity">${assignment.occupancy} of ${assignment.capacity} beds occupied</p>
+    </section>
     ${panel("Roommates", names ? `<ul class="roommates">${names}</ul>` : '<p class="empty">No roommates assigned.</p>')}
-    ${panel("Housing services", '<div class="row-actions"><button data-view="transfers">Request a room change</button><button class="secondary" data-view="maintenance">Report an issue</button></div>')}
+  </div>${availability}
+  <div class="row-actions">
+    <button data-view="transfers">Request a room change</button>
+    <button class="secondary" data-view="maintenance">Report an issue</button>
   </div>`;
 }
 
@@ -322,15 +332,22 @@ async function maintenanceView(administrator) {
   return panel("Report an issue", form) + panel("My maintenance requests", maintenanceTable(requests, false));
 }
 
-// Render capacities, occupancy, and free beds for all rooms.
-async function roomsView() {
-  const { rooms } = await api("rooms");
+// Render room counts and optionally mark the student's current room.
+function roomTable(rooms, currentRoomId = null) {
   let rows = "";
   for (const room of rooms) {
-    rows += `<tr><td>${escapeHtml(room.building)}</td><td>${escapeHtml(room.number)}</td><td>${room.capacity}</td>
+    const current = room.id === currentRoomId;
+    rows += `<tr${current ? ' class="current-room-row"' : ""}><td>${escapeHtml(room.building)}</td>
+      <td>${escapeHtml(room.number)}${current ? ' <span class="status current-room">Your room</span>' : ""}</td><td>${room.capacity}</td>
       <td>${room.occupancy} / ${room.capacity}</td><td>${room.vacancies}</td></tr>`;
   }
-  return panel("Room occupancy", table(["Building", "Room", "Capacity", "Occupied", "Free beds"], rows, "No rooms found."));
+  return table(["Building", "Room", "Capacity", "Occupied", "Free beds"], rows, "No rooms found.");
+}
+
+// Load the administrator's room occupancy view.
+async function roomsView() {
+  const { rooms } = await api("rooms");
+  return panel("Room occupancy", roomTable(rooms));
 }
 
 // Build a query string from filled billing filters.

@@ -177,6 +177,8 @@ td.issue { min-width: 12rem; }
 }
 .status.pending, .status.unpaid { background: #fff1ce; color: #714700; }
 .status.in_progress { background: #dce8ff; color: #1e4690; }
+.status.current-room { margin-left: .35rem; background: #dce8ff; color: #1e4690; }
+.current-room-row { background: #f6f9ff; }
 .status.approved, .status.completed, .status.paid { background: #d9f3e4; color: #175e3d; }
 .status.rejected { background: #fce4e2; color: #8d302a; }
 .notice { padding: .7rem .9rem; margin-bottom: 1rem; border: 1px solid #a8c5b5; border-radius: .6rem; background: #e9f6ee; color: #155536; overflow-wrap: anywhere; }
