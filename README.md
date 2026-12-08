@@ -20,7 +20,7 @@ python -m scripts.demo --check
 
 On fresh Test Set data, the check prints `PASS: homepage, student login, and initial assignment`. If either shortcut fails, use the [step-by-step commands](#troubleshoot-with-the-original-commands) below to identify which step failed.
 
-Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for one role and a private window for the other so that their sessions stay separate.
+Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for one role and a private window for the other so that their sessions stay separate. Tabs in the same browser profile share a session. If another tab changes the account, refresh the old tab to continue with the current account.
 
 | Role | Username | Demo password |
 | --- | --- | --- |

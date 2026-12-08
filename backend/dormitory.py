@@ -5,10 +5,11 @@ from .passwords import hash_password, verify_password
 
 
 class RequestError(Exception):
-    # Store an error message and the HTTP status that describes it.
-    def __init__(self, status: int, message: str) -> None:
+    # Store the HTTP status and optional code associated with a request error.
+    def __init__(self, status: int, message: str, code: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 ROOMS_SQL = """

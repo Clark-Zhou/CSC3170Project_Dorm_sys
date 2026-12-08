@@ -4,6 +4,7 @@ import re
 import secrets
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,39 +24,52 @@ WEB_ASSETS = {
     "/app.js": ("app.js", "text/javascript"),
 }
 COOKIE_NAME = "dormitory_session"
+SESSION_HEADER = "X-Dormitory-Session"
 SESSION_SECONDS = 8 * 60 * 60
 MAX_JSON_BYTES = 16 * 1024
 MAX_SQLITE_ID = 2**63 - 1
+
+
+@dataclass(frozen=True)
+class Session:
+    account: dict
+    session_id: str
+    expires_at: float
 
 
 class DormitoryServer(ThreadingHTTPServer):
     # Store the database path and session state for HTTP request handlers.
     def __init__(self, port: int, database: Path) -> None:
         self.database = database
-        self.sessions: dict[str, tuple[dict, float]] = {}
+        self.sessions: dict[str, Session] = {}
         self.session_lock = Lock()
         super().__init__(("127.0.0.1", port), DormitoryHandler)
 
-    # Replace any previous session with a new token for the authenticated account.
-    def start_session(self, previous_token: str, account: dict) -> str:
+    # Replace the previous session and return its cookie token and public session ID.
+    def start_session(self, previous_token: str, account: dict) -> tuple[str, str]:
         now = monotonic()
         token = secrets.token_urlsafe(32)
+        session = Session(account, secrets.token_urlsafe(16), now + SESSION_SECONDS)
         with self.session_lock:
             self.sessions = {
-                key: session for key, session in self.sessions.items() if session[1] > now
+                key: active for key, active in self.sessions.items() if active.expires_at > now
             }
             self.sessions.pop(previous_token, None)
-            self.sessions[token] = (account, now + SESSION_SECONDS)
-        return token
+            self.sessions[token] = session
+        return token, session.session_id
 
-    # Return the account associated with a valid session token.
-    def session_account(self, token: str) -> dict:
+    # Look up the cookie session and check which session the page expects.
+    def get_session(self, token: str, expected_id: str | None) -> Session:
         with self.session_lock:
             session = self.sessions.get(token)
-            if session is not None and session[1] > monotonic():
-                return session[0]
-            self.sessions.pop(token, None)
-        raise RequestError(401, "Sign in to continue.")
+            if session is None or session.expires_at <= monotonic():
+                self.sessions.pop(token, None)
+                raise RequestError(401, "Sign in to continue.")
+        if expected_id is not None and expected_id != session.session_id:
+            raise RequestError(
+                409, "Your session changed in another tab. Refresh to continue.", "SESSION_CHANGED"
+            )
+        return session
 
     # Revoke a session so its token can no longer authenticate requests.
     def end_session(self, token: str) -> None:
@@ -100,6 +114,8 @@ class DormitoryHandler(BaseHTTPRequestHandler):
                 status, result, cookie = self.dispatch(db, data)
         except RequestError as error:
             status, result, cookie = error.status, {"error": str(error)}, None
+            if error.code is not None:
+                result["code"] = error.code
         except UnicodeError:
             status, result, cookie = 400, {"error": "Unsupported text encoding."}, None
         except sqlite3.Error as error:
@@ -140,19 +156,23 @@ class DormitoryHandler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         route = (self.command, path)
         token = self.session_token()
+        expected_id = self.headers.get(SESSION_HEADER)
         if route == ("POST", "/api/register"):
             return 201, {"account": dormitory.register_student(db, data)}, None
         if route == ("POST", "/api/login"):
             account = dormitory.authenticate(db, data)
-            token = self.server.start_session(token, account)
-            return 200, {"account": account}, session_cookie(token, SESSION_SECONDS)
+            token, session_id = self.server.start_session(token, account)
+            return 200, {"account": account, "session_id": session_id}, session_cookie(token, SESSION_SECONDS)
         if route == ("POST", "/api/logout"):
+            if expected_id is not None:
+                self.server.get_session(token, expected_id)
             self.server.end_session(token)
             return 200, {"signed_out": True}, session_cookie("", 0)
 
-        account = self.server.session_account(token)
+        session = self.server.get_session(token, expected_id)
+        account = session.account
         if route == ("GET", "/api/session"):
-            return 200, {"account": account}, None
+            return 200, {"account": account, "session_id": session.session_id}, None
         if route == ("GET", "/api/profile"):
             return 200, {"profile": dormitory.get_profile(db, account["id"])}, None
         if route == ("POST", "/api/profile"):

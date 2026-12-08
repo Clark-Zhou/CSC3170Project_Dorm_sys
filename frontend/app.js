@@ -1,5 +1,7 @@
 const state = {
   account: null,
+  sessionId: null,
+  checkingSessionId: null,
   view: "overview",
   registering: false,
   renderId: 0,
@@ -32,21 +34,30 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-// Send a same-origin API request and surface an actionable error.
+// Send a same-origin request bound to the session displayed by this tab.
 async function api(path, data) {
+  const sessionId = state.sessionId;
+  const headers = {};
+  if (sessionId) headers["X-Dormitory-Session"] = sessionId;
+  if (data !== undefined) headers["Content-Type"] = "application/json";
+
   let response;
   try {
-    response = await fetch(`/api/${path}`, data === undefined ? undefined : {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
+    response = await fetch(`/api/${path}`, {
+      method: data === undefined ? "GET" : "POST",
+      headers,
+      body: data === undefined ? undefined : JSON.stringify(data),
     });
   } catch {
     throw new Error("Could not reach the housing server. Check that it is running and retry.");
   }
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && state.account) showAuth();
+    if (sessionId && sessionId === state.sessionId &&
+        (response.status === 401 || result.code === "SESSION_CHANGED")) {
+      showAuth();
+      setNotice("auth-notice", result.error, true);
+    }
     throw new Error(result.error || "The request failed.");
   }
   return result;
@@ -63,11 +74,18 @@ function setNotice(id, message = "", error = false) {
 // Open the sign-in screen and discard private data from the previous session.
 function showAuth() {
   state.account = null;
+  state.sessionId = null;
   state.renderId += 1;
   if (element("report-dialog").open) element("report-dialog").close();
   element("portal").hidden = true;
   element("content").replaceChildren();
   element("report-content").replaceChildren();
+  element("navigation").replaceChildren();
+  element("account-name").textContent = "";
+  element("account-role").textContent = "";
+  element("avatar").textContent = "";
+  setNotice("notice");
+  setNotice("report-notice");
   element("auth").hidden = false;
   element("auth-form").reset();
   element("auth-username").disabled = false;
@@ -115,8 +133,7 @@ async function submitAuth(event) {
       element("auth-password").focus();
       setNotice("auth-notice", "Account created. Sign in to continue.");
     } else {
-      const { account } = await api("login", values);
-      await openPortal(account);
+      await openPortal(await api("login", values));
     }
   } catch (error) {
     setNotice("auth-notice", error.message, true);
@@ -127,8 +144,9 @@ async function submitAuth(event) {
 }
 
 // Populate the portal shell and open the current role's overview.
-async function openPortal(account) {
+async function openPortal({ account, session_id }) {
   state.account = account;
+  state.sessionId = session_id;
   state.billPeriod = "";
   state.studentSearch = { username: "", period: "", bill_id: "" };
   const pages = account.role === "student" ? studentPages : administratorPages;
@@ -521,11 +539,25 @@ async function signOut() {
   }
 }
 
+// Check the session when the user returns to a visible tab.
+async function checkActiveSession() {
+  const sessionId = state.sessionId;
+  if (document.hidden || !sessionId || state.checkingSessionId === sessionId) return;
+
+  state.checkingSessionId = sessionId;
+  try {
+    await api("session");
+  } catch (error) {
+    if (state.sessionId === sessionId) setNotice("notice", error.message, true);
+  } finally {
+    if (state.checkingSessionId === sessionId) state.checkingSessionId = null;
+  }
+}
+
 // Restore a live session on reload or enable sign-in for a new session.
 async function start() {
   try {
-    const { account } = await api("session");
-    await openPortal(account);
+    await openPortal(await api("session"));
   } catch (error) {
     showAuth();
     if (error.message !== "Sign in to continue.") setNotice("auth-notice", error.message, true);
@@ -539,4 +571,6 @@ element("content").addEventListener("submit", submitWorkspace);
 element("report-dialog").addEventListener("submit", submitReportEdit);
 element("refresh").addEventListener("click", refreshView);
 element("sign-out").addEventListener("click", signOut);
+window.addEventListener("focus", checkActiveSession);
+document.addEventListener("visibilitychange", checkActiveSession);
 start();
