@@ -95,7 +95,7 @@ On the sign-in page, select **Create a student account** and complete D01 with t
 python -m scripts.seed example-after-registration demo-data/example.sqlite3
 ```
 
-Continue with D02–D20. Before approval, the student should see room 101 at **4/4** and B01 for `2026-10`, totaling **CNY 60** and marked unpaid. After approval, the student should see room 102 as their only current assignment. B01 and the original maintenance request should still refer to room 101. [Example Set, pages 1–3](3170_ExampleSet.pdf)
+Continue with D02–D20. Before approval, the student should see room 101 at **4/4**. In **Utility bills**, choose `2026-10` and select **Find bills** to see B01, totaling **CNY 60** and marked unpaid. **Show all bills** lists the signed-in student's bills across periods. After approval, the student should see room 102 as their only current assignment. B01 and the original maintenance request should still refer to room 101. [Example Set, pages 1–3](3170_ExampleSet.pdf)
 
 For the four boundary cases, start from independent copies of the completed Example Set database. Stop the server before making the copies and run one case per copy.
 

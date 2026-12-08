@@ -5,7 +5,7 @@ const state = {
   view: "overview",
   registering: false,
   renderId: 0,
-  billPeriod: "",
+  billPeriod: null, // An empty string selects all bills.
   studentSearch: { username: "", period: "", bill_id: "" },
 };
 
@@ -166,7 +166,7 @@ async function submitAuth(event) {
 async function openPortal({ account, session_id }) {
   state.account = account;
   state.sessionId = session_id;
-  state.billPeriod = "";
+  state.billPeriod = null;
   state.studentSearch = { username: "", period: "", bill_id: "" };
   const pages = account.role === "student" ? studentPages : administratorPages;
   let links = "";
@@ -184,6 +184,7 @@ async function openPortal({ account, session_id }) {
 
 // Switch pages and mark the active navigation button.
 async function navigate(view) {
+  if (view === "bills" && state.view !== view) state.billPeriod = null;
   state.view = view;
   setNotice("notice");
   const pages = state.account.role === "student" ? studentPages : administratorPages;
@@ -390,13 +391,19 @@ function billsTable(bills) {
   return table(["Bill", "Period", "Billed room", "Water", "Electricity", "Total", "Payment"], rows, "No bills match the selected filters.");
 }
 
-// Display the student's utility bills and selected period.
+// Show bills only after the student chooses a month or requests all bills.
 async function billsView() {
-  const { bills } = await api(`bills${billingQuery({ period: state.billPeriod })}`);
-  return panel("Billing period", `<form class="form-row" data-action="bills">
-      <label>Month<input name="period" type="month" value="${escapeHtml(state.billPeriod)}"></label>
-      <button type="submit">Find bills</button></form>`)
-    + panel("My utility bills", billsTable(bills));
+  const period = state.billPeriod;
+  const filters = panel("Billing period", `<form class="form-row" data-action="bills">
+      <label>Month<input name="period" type="month" required value="${escapeHtml(period)}"></label>
+      <button type="submit">Find bills</button>
+      <button class="secondary" type="submit" value="all" formnovalidate>Show all bills</button></form>`);
+  if (period === null) {
+    return filters + panel("My utility bills", '<p class="empty">Choose a month or select Show all bills.</p>');
+  }
+  const { bills } = await api(`bills${billingQuery({ period })}`);
+  const heading = period ? "My utility bills" : "All my utility bills";
+  return filters + panel(heading, billsTable(bills));
 }
 
 // Render a saved profile and the phone-only edit form.
@@ -470,7 +477,7 @@ async function submitWorkspace(event) {
       await api(path, { phone: values.phone });
       message = "Phone number saved.";
     } else if (action === "bills") {
-      state.billPeriod = values.period;
+      state.billPeriod = button.value === "all" ? "" : values.period || null;
     } else if (action === "student-search") {
       state.studentSearch = { ...values, username: values.username.trim() };
     }
