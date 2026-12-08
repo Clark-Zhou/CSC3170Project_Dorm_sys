@@ -10,8 +10,8 @@ From the project root, run these PowerShell commands to prepare the Test Set and
 
 ```powershell
 New-Item -ItemType Directory -Force demo-data
-python seed.py demo demo-data/demo.sqlite3
-python server.py demo-data/demo.sqlite3
+python -m scripts.seed demo demo-data/demo.sqlite3
+python -m backend.server demo-data/demo.sqlite3
 ```
 
 Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for one role and a private window for the other so that their sessions stay separate.
@@ -21,7 +21,7 @@ Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for
 | Student, Xuesheng Zhen | `zhen001` | `Zhen12345` |
 | Administrator, Laoshi Jia | `jia001` | `Jia12345` |
 
-Press **Ctrl+C** in the server terminal to stop it. To reopen an existing database, run only the server command. If port 8000 is busy, run `python server.py demo-data/demo.sqlite3 --port 8001` and open the [portal on port 8001](http://127.0.0.1:8001).
+Press **Ctrl+C** in the server terminal to stop it. To reopen an existing database, run only the server command. If port 8000 is busy, run `python -m backend.server demo-data/demo.sqlite3 --port 8001` and open the [portal on port 8001](http://127.0.0.1:8001).
 
 ## Reproduce the course cases
 
@@ -40,14 +40,14 @@ Stop any server using port 8000, then prepare a separate database for rooms 101�
 
 ```powershell
 New-Item -ItemType Directory -Force demo-data
-python seed.py example demo-data/example.sqlite3
-python server.py demo-data/example.sqlite3
+python -m scripts.seed example demo-data/example.sqlite3
+python -m backend.server demo-data/example.sqlite3
 ```
 
 On the sign-in page, select **Create a student account** and complete D01 with the student credentials above. Before signing in, run this command from a second terminal at the project root. It adds the Room 101 assignment and bill B01 for the newly registered account, as specified in the Example Set.
 
 ```powershell
-python seed.py example-after-registration demo-data/example.sqlite3
+python -m scripts.seed example-after-registration demo-data/example.sqlite3
 ```
 
 Continue with D02–D20. Before approval, the student should see room 101 at **4/4** and B01 for `2026-10`, totaling **CNY 60** and marked unpaid. After approval, the student should see room 102 as their only current assignment. B01 and the original maintenance request should still refer to room 101. [Example Set, pages 1–3](3170_ExampleSet.pdf)
@@ -65,19 +65,18 @@ Check the browser feedback and the stored rows in `current_assignments`, `room_c
 
 ### Reset and repeat
 
-Both `seed.py` and `server.py` use the database path passed on the command line. To start a new run, choose a fresh filename such as `demo-data/demo-retake.sqlite3` and use it in both commands. The `demo` and `example` commands protect existing files from overwrite. The post-registration command can be rerun safely after B01 has been added. To create an empty database, run `python database.py demo-data/empty.sqlite3` after creating the parent directory.
+The seed and server commands use the database path supplied on the command line. To start a new run, choose a fresh filename such as `demo-data/demo-retake.sqlite3` and use it in both commands. The `demo` and `example` commands protect existing files from overwrite. The post-registration command can be rerun safely after B01 has been added. To create an empty database, run `python -m backend.database demo-data/empty.sqlite3` after creating the parent directory.
 
 ## Architecture and database
 
-The browser and Python server run as separate processes and communicate over local HTTP. The server serves the frontend, checks sessions and roles, and is responsible for application access to SQLite.
+The browser frontend and the Python backend run as separate processes and communicate over local HTTP. The backend serves the frontend files and the API at the same address. Browser actions use the API, and the backend handles session checks, permissions, and SQLite access.
 
-| File | Responsibility |
+| Directory | Responsibility |
 | --- | --- |
-| [server.py](server.py) | Local HTTP server, static files, API routes, and sessions |
-| [dormitory.py](dormitory.py) | Business rules, application SQL, and transactions |
-| [schema.sql](schema.sql) and [database.py](database.py) | Tables, integrity constraints, and database initialization |
-| [seed.py](seed.py) | Test Set and Example Set fixtures |
-| [web/](web/) | Browser interface for both roles |
+| [frontend/](frontend/) | HTML, CSS, and JavaScript for students and administrators |
+| [backend/](backend/) | [HTTP server](backend/server.py), [business logic and SQL](backend/dormitory.py), password handling, database access, and [schema](backend/schema.sql) |
+| [scripts/](scripts/) | [Test data initialization](scripts/seed.py) and [query-plan comparison](scripts/query_analysis.py) |
+| [docs/](docs/) | [Database design](docs/database-design.md), requirements, project plan, and analysis notes |
 
 The schema uses separate tables for accounts, buildings, rooms, current assignments, room-change requests, bills, and maintenance requests. A student can have at most one current assignment. Occupancy is calculated from assignments, so moving a student updates both room counts without storing a separate counter. Approval checks availability and updates the request and assignment in one transaction. Bills and maintenance requests keep their original room references. Partial unique indexes enforce one pending room change per student and one open report per student, room, and issue.
 
@@ -92,7 +91,7 @@ The schema uses separate tables for accounts, buildings, rooms, current assignme
 ### Query-plan comparison
 
 ```powershell
-python -B query_analysis.py
+python -B -m scripts.query_analysis
 ```
 
 The script compares the actual pending-queue query with and without a candidate partial index in a temporary database. On SQLite 3.49.1, adding the index removed the temporary sort. Both runs returned the same 32 pending rows in the same order. The script cleans up the database automatically. [Query-plan analysis notes](docs/query-analysis.md)

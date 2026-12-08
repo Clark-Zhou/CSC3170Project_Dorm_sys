@@ -1,6 +1,6 @@
 # Database Design
 
-- The seven tables below are defined in [schema.sql](../schema.sql).
+- The seven tables below are defined in [schema.sql](../backend/schema.sql).
 - The application enables SQLite foreign key enforcement on each connection.
 - All foreign keys use `ON DELETE RESTRICT` to protect records that are still referenced.
 

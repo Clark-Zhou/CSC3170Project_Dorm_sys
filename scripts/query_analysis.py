@@ -3,8 +3,8 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from database import connect_database, initialize_database
-from dormitory import PENDING_ROOM_CHANGES_SQL
+from backend.database import connect_database, initialize_database
+from backend.dormitory import PENDING_ROOM_CHANGES_SQL
 
 
 ROOM_COUNT = 256

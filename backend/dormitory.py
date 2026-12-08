@@ -1,7 +1,7 @@
 import re
 import sqlite3
 
-from passwords import hash_password, verify_password
+from .passwords import hash_password, verify_password
 
 
 class RequestError(Exception):

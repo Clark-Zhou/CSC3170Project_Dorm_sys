@@ -4,8 +4,8 @@ from contextlib import closing
 from pathlib import Path
 from secrets import token_urlsafe
 
-from database import connect_database, initialize_database
-from passwords import hash_password
+from backend.database import connect_database, initialize_database
+from backend.passwords import hash_password
 
 
 BUILDING_CODE = "B1"

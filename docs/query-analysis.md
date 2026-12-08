@@ -1,16 +1,16 @@
 # 管理员待审换宿队列的查询计划
 
-管理员打开待审队列时，应用读取待审申请并按申请编号排序。SQL 联查学生、原房、目标房和楼栋，再用关联子查询计算目标房的空床数。实验脚本和服务端共用 `PENDING_ROOM_CHANGES_SQL`。[业务查询](../dormitory.py)
+管理员打开待审队列时，应用读取待审申请并按申请编号排序。SQL 联查学生、原房、目标房和楼栋，再用关联子查询计算目标房的空床数。实验脚本和服务端共用 `PENDING_ROOM_CHANGES_SQL`。[业务查询](../backend/dormitory.py)
 
 ## 复现方法
 
 在项目根目录运行：
 
 ```powershell
-python -B query_analysis.py
+python -B -m scripts.query_analysis
 ```
 
-[脚本](../query_analysis.py)使用项目表结构，在临时数据库中生成 256 个房间、512 名模拟学生、8,192 条已处理申请和 32 条待审申请。它在同一份数据上分别执行两次 `ANALYZE`、`EXPLAIN QUERY PLAN` 和实际查询，第二次运行前加入以下部分索引：
+[脚本](../scripts/query_analysis.py)使用项目表结构，在临时数据库中生成 256 个房间、512 名模拟学生、8,192 条已处理申请和 32 条待审申请。它在同一份数据上分别执行两次 `ANALYZE`、`EXPLAIN QUERY PLAN` 和实际查询，第二次运行前加入以下部分索引：
 
 ```sql
 CREATE INDEX pending_room_changes_by_id

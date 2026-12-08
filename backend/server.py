@@ -11,12 +11,12 @@ from threading import Lock
 from time import monotonic
 from urllib.parse import parse_qs
 
-import dormitory
-from database import connect_database
-from dormitory import RequestError
+from . import dormitory
+from .database import connect_database
+from .dormitory import RequestError
 
 
-WEB_DIR = Path(__file__).with_name("web")
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 WEB_ASSETS = {
     "/": ("index.html", "text/html"),
     "/app.css": ("app.css", "text/css"),
@@ -77,7 +77,7 @@ class DormitoryHandler(BaseHTTPRequestHandler):
     # Serve only the frontend files listed in the asset map.
     def send_asset(self, filename: str, content_type: str) -> None:
         try:
-            payload = (WEB_DIR / filename).read_bytes()
+            payload = (FRONTEND_DIR / filename).read_bytes()
         except OSError:
             self.send_error(404, "Frontend file not found.")
             return
