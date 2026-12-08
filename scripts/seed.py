@@ -11,7 +11,11 @@ from backend.passwords import hash_password
 BUILDING_CODE = "B1"
 EXAMPLE_ROOMS = (101, 102, 103)
 DEMO_ROOMS = (201, 202, 203)
-OTHER_OCCUPANTS = (3, 3, 4)
+ROOMMATE_NAMES = (
+    ("Yutong Lin", "Haoran Chen", "Zihan Liu"),
+    ("Jiahe Zhang", "Mingyuan Li", "Xinyue Wang"),
+    ("Wenhao Zhou", "Jingyi Xu", "Zeyu Huang", "Shuhan Luo"),
+)
 STUDENT_USERNAME = "zhen001"
 DEMO_STUDENT_PASSWORD = "Zhen12345"
 BILLING_PERIOD = "2026-10"
@@ -40,17 +44,17 @@ def seed_rooms(connection: sqlite3.Connection, rooms: tuple[int, ...]) -> None:
     building_id = connection.execute(
         "INSERT INTO buildings (code) VALUES (?)", (BUILDING_CODE,)
     ).lastrowid
-    for room, residents in zip(rooms, OTHER_OCCUPANTS, strict=True):
+    for room, residents in zip(rooms, ROOMMATE_NAMES, strict=True):
         connection.execute(
             "INSERT INTO rooms (id, building_id, number, capacity) VALUES (?, ?, ?, 4)",
             (room, building_id, str(room)),
         )
-        for position in range(1, residents + 1):
+        for position, name in enumerate(residents, start=1):
             student_id = add_account(
                 connection,
                 f"resident_{room}_{position}",
                 token_urlsafe(),
-                f"Resident {room}-{position}",
+                name,
                 "student",
             )
             connection.execute(

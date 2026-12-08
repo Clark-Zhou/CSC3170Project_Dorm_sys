@@ -1,5 +1,7 @@
 const state = {
   account: null,
+  sessionId: null,
+  checkingSessionId: null,
   view: "overview",
   registering: false,
   renderId: 0,
@@ -20,6 +22,8 @@ const statusNames = {
   in_progress: "In progress", completed: "Completed", paid: "Paid", unpaid: "Unpaid",
 };
 const currency = new Intl.NumberFormat("en", { style: "currency", currency: "CNY" });
+const noticeTimers = new WeakMap();
+const SUCCESS_NOTICE_MS = 8000;
 
 // Find a fixed element in the page shell.
 function element(id) {
@@ -32,42 +36,75 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-// Send a same-origin API request and surface an actionable error.
+// Send a same-origin request bound to the session displayed by this tab.
 async function api(path, data) {
+  const sessionId = state.sessionId;
+  const headers = {};
+  if (sessionId) headers["X-Dormitory-Session"] = sessionId;
+  if (data !== undefined) headers["Content-Type"] = "application/json";
+
   let response;
   try {
-    response = await fetch(`/api/${path}`, data === undefined ? undefined : {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
+    response = await fetch(`/api/${path}`, {
+      method: data === undefined ? "GET" : "POST",
+      headers,
+      body: data === undefined ? undefined : JSON.stringify(data),
     });
   } catch {
     throw new Error("Could not reach the housing server. Check that it is running and retry.");
   }
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && state.account) showAuth();
+    if (sessionId && sessionId === state.sessionId &&
+        (response.status === 401 || result.code === "SESSION_CHANGED")) {
+      showAuth();
+      setNotice("auth-notice", result.error, true);
+    }
     throw new Error(result.error || "The request failed.");
   }
   return result;
 }
 
-// Show or clear feedback without rebuilding the surrounding form.
+// Clear feedback and cancel any timer attached to it.
+function hideNotice(notice) {
+  clearTimeout(noticeTimers.get(notice));
+  noticeTimers.delete(notice);
+  notice.hidden = true;
+  notice.querySelector(".notice-text").textContent = "";
+}
+
+// Show feedback and schedule dismissal for successful outcomes.
 function setNotice(id, message = "", error = false) {
   const notice = element(id);
-  notice.textContent = message;
-  notice.hidden = !message;
+  hideNotice(notice);
+  if (!message) return;
   notice.classList.toggle("error", error);
+  notice.hidden = false;
+  notice.querySelector(".notice-text").textContent = message;
+  if (!error) noticeTimers.set(notice, setTimeout(hideNotice, SUCCESS_NOTICE_MS, notice));
+}
+
+// Dismiss the feedback selected by the user.
+function dismissNotice(event) {
+  const button = event.target.closest("[data-dismiss-notice]");
+  if (button) hideNotice(button.closest(".notice"));
 }
 
 // Open the sign-in screen and discard private data from the previous session.
 function showAuth() {
   state.account = null;
+  state.sessionId = null;
   state.renderId += 1;
   if (element("report-dialog").open) element("report-dialog").close();
   element("portal").hidden = true;
   element("content").replaceChildren();
   element("report-content").replaceChildren();
+  element("navigation").replaceChildren();
+  element("account-name").textContent = "";
+  element("account-role").textContent = "";
+  element("avatar").textContent = "";
+  setNotice("notice");
+  setNotice("report-notice");
   element("auth").hidden = false;
   element("auth-form").reset();
   element("auth-username").disabled = false;
@@ -115,8 +152,7 @@ async function submitAuth(event) {
       element("auth-password").focus();
       setNotice("auth-notice", "Account created. Sign in to continue.");
     } else {
-      const { account } = await api("login", values);
-      await openPortal(account);
+      await openPortal(await api("login", values));
     }
   } catch (error) {
     setNotice("auth-notice", error.message, true);
@@ -127,8 +163,9 @@ async function submitAuth(event) {
 }
 
 // Populate the portal shell and open the current role's overview.
-async function openPortal(account) {
+async function openPortal({ account, session_id }) {
   state.account = account;
+  state.sessionId = session_id;
   state.billPeriod = "";
   state.studentSearch = { username: "", period: "", bill_id: "" };
   const pages = account.role === "student" ? studentPages : administratorPages;
@@ -197,18 +234,28 @@ function table(headings, rows, empty) {
   return `<div class="table-scroll" tabindex="0"><table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-// Load the current room and show the student's roommates and available actions.
+// Show the student's assignment, roommates, and the occupancy of other rooms.
 async function studentOverview() {
-  const { assignment, roommates } = await api("assignment");
-  if (!assignment) return panel("Current assignment", '<p class="empty">You do not have a room assignment yet.</p>');
+  const [{ assignment, roommates }, { rooms }] = await Promise.all([
+    api("assignment"), api("rooms"),
+  ]);
+  const availability = panel("Room availability", roomTable(rooms, assignment?.id));
+  if (!assignment) {
+    return panel("Current assignment", '<p class="empty">You do not have a room assignment yet.</p>')
+      + availability;
+  }
   let names = "";
   for (const name of roommates) names += `<li>${escapeHtml(name)}</li>`;
-  return `<section class="room-hero" aria-label="Current assignment">
-    <div><p>Current assignment</p><h2>Room ${escapeHtml(assignment.number)}</h2><p>Building ${escapeHtml(assignment.building)}</p></div>
-    <p class="room-capacity">${assignment.occupancy} of ${assignment.capacity} beds occupied</p>
-  </section><div class="split">
+  return `<div class="split">
+    <section class="room-hero" aria-label="Current assignment">
+      <div><p>Current assignment</p><h2>Room ${escapeHtml(assignment.number)}</h2><p>Building ${escapeHtml(assignment.building)}</p></div>
+      <p class="room-capacity">${assignment.occupancy} of ${assignment.capacity} beds occupied</p>
+    </section>
     ${panel("Roommates", names ? `<ul class="roommates">${names}</ul>` : '<p class="empty">No roommates assigned.</p>')}
-    ${panel("Housing services", '<div class="row-actions"><button data-view="transfers">Request a room change</button><button class="secondary" data-view="maintenance">Report an issue</button></div>')}
+  </div>${availability}
+  <div class="row-actions">
+    <button data-view="transfers">Request a room change</button>
+    <button class="secondary" data-view="maintenance">Report an issue</button>
   </div>`;
 }
 
@@ -221,7 +268,7 @@ function transferTable(requests, administrator, showRetry = false) {
       actions = `<button data-decision="approve" data-id="${request.id}">Approve</button>
         <button class="secondary" data-decision="reject" data-id="${request.id}">Reject</button>`;
     } else if (administrator && showRetry && request.status === "approved") {
-      actions = `<button class="secondary" data-decision="approve" data-id="${request.id}">Repeat approval</button>`;
+      actions = `<button class="secondary" data-decision="approve" data-id="${request.id}">Approve</button>`;
     }
     rows += `<tr><td>A${request.id}</td>${administrator ? `<td>${escapeHtml(request.student_name)}</td>` : ""}
       <td>${escapeHtml(request.source_building)} · ${escapeHtml(request.source_room)}</td>
@@ -304,15 +351,22 @@ async function maintenanceView(administrator) {
   return panel("Report an issue", form) + panel("My maintenance requests", maintenanceTable(requests, false));
 }
 
-// Render capacities, occupancy, and free beds for all rooms.
-async function roomsView() {
-  const { rooms } = await api("rooms");
+// Render room counts and optionally mark the student's current room.
+function roomTable(rooms, currentRoomId = null) {
   let rows = "";
   for (const room of rooms) {
-    rows += `<tr><td>${escapeHtml(room.building)}</td><td>${escapeHtml(room.number)}</td><td>${room.capacity}</td>
+    const current = room.id === currentRoomId;
+    rows += `<tr${current ? ' class="current-room-row"' : ""}><td>${escapeHtml(room.building)}</td>
+      <td>${escapeHtml(room.number)}${current ? ' <span class="status current-room">Your room</span>' : ""}</td><td>${room.capacity}</td>
       <td>${room.occupancy} / ${room.capacity}</td><td>${room.vacancies}</td></tr>`;
   }
-  return panel("Room occupancy", table(["Building", "Room", "Capacity", "Occupied", "Free beds"], rows, "No rooms found."));
+  return table(["Building", "Room", "Capacity", "Occupied", "Free beds"], rows, "No rooms found.");
+}
+
+// Load the administrator's room occupancy view.
+async function roomsView() {
+  const { rooms } = await api("rooms");
+  return panel("Room occupancy", roomTable(rooms));
 }
 
 // Build a query string from filled billing filters.
@@ -370,7 +424,10 @@ async function studentRecordsView() {
     return lookup + panel("Student profile", profileForm(profile, "student-phone"))
       + panel("Student bills", billsTable(bills));
   } catch (error) {
-    return lookup + `<p class="notice error" role="status">${escapeHtml(error.message)}</p>`;
+    return lookup + `<div class="notice error">
+      <p class="notice-text" role="status">${escapeHtml(error.message)}</p>
+      <button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss message">×</button>
+    </div>`;
   }
 }
 
@@ -521,11 +578,25 @@ async function signOut() {
   }
 }
 
+// Check the session when the user returns to a visible tab.
+async function checkActiveSession() {
+  const sessionId = state.sessionId;
+  if (document.hidden || !sessionId || state.checkingSessionId === sessionId) return;
+
+  state.checkingSessionId = sessionId;
+  try {
+    await api("session");
+  } catch (error) {
+    if (state.sessionId === sessionId) setNotice("notice", error.message, true);
+  } finally {
+    if (state.checkingSessionId === sessionId) state.checkingSessionId = null;
+  }
+}
+
 // Restore a live session on reload or enable sign-in for a new session.
 async function start() {
   try {
-    const { account } = await api("session");
-    await openPortal(account);
+    await openPortal(await api("session"));
   } catch (error) {
     showAuth();
     if (error.message !== "Sign in to continue.") setNotice("auth-notice", error.message, true);
@@ -539,4 +610,7 @@ element("content").addEventListener("submit", submitWorkspace);
 element("report-dialog").addEventListener("submit", submitReportEdit);
 element("refresh").addEventListener("click", refreshView);
 element("sign-out").addEventListener("click", signOut);
+document.addEventListener("click", dismissNotice);
+window.addEventListener("focus", checkActiveSession);
+document.addEventListener("visibilitychange", checkActiveSession);
 start();
