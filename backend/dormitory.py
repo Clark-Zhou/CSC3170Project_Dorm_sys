@@ -59,7 +59,6 @@ BILLS_SQL = """
     FROM bills AS bill
     JOIN rooms AS r ON r.id = bill.room_id
     JOIN buildings AS b ON b.id = r.building_id
-    WHERE bill.student_id = ?
 """
 
 
@@ -126,6 +125,20 @@ def get_student_id(db: sqlite3.Connection, username: str) -> int:
     return row["id"]
 
 
+# Find student profiles by name, exact username, or normalized phone number.
+def list_students(db: sqlite3.Connection, search: str) -> list[dict]:
+    sql = "SELECT id, username, full_name, phone FROM accounts WHERE role = 'student'"
+    parameters = ()
+    if search:
+        phone = re.sub(r"[ ()-]", "", search)
+        sql += """
+            AND (instr(lower(full_name), lower(?)) > 0 OR username = ?
+                 OR replace(replace(replace(replace(phone, ' ', ''), '(', ''), ')', ''), '-', '') = ?)
+        """
+        parameters = (search, search, phone)
+    return [dict(row) for row in db.execute(sql + " ORDER BY full_name COLLATE NOCASE, username", parameters)]
+
+
 # Update only the phone number and return the saved profile.
 def update_phone(db: sqlite3.Connection, account_id: int, phone: object) -> dict:
     if not isinstance(phone, str):
@@ -142,8 +155,41 @@ def update_phone(db: sqlite3.Connection, account_id: int, phone: object) -> dict
 def list_bills(
     db: sqlite3.Connection, student_id: int, period: str | None, bill_id: int | None
 ) -> list[dict]:
-    sql = BILLS_SQL
-    parameters = [student_id]
+    return select_bill_rows(db, BILLS_SQL + " WHERE bill.student_id = ?", [student_id], period, bill_id)
+
+
+# Look up administrator-visible bills with optional owner and billing filters.
+def list_payment_status(
+    db: sqlite3.Connection,
+    full_name: str,
+    username: str,
+    period: str | None,
+    bill_id: int | None,
+) -> list[dict]:
+    sql = f"""
+        SELECT bill.*, student.full_name AS student_name, student.username AS student_username
+        FROM ({BILLS_SQL}) AS bill
+        JOIN accounts AS student ON student.id = bill.student_id
+        WHERE student.role = 'student'
+    """
+    parameters: list[str | int] = []
+    if full_name:
+        sql += " AND instr(lower(student.full_name), lower(?)) > 0"
+        parameters.append(full_name)
+    if username:
+        sql += " AND student.username = ?"
+        parameters.append(username)
+    return select_bill_rows(db, sql, parameters, period, bill_id)
+
+
+# Apply the shared month, bill ID, and display ordering to a scoped bill query.
+def select_bill_rows(
+    db: sqlite3.Connection,
+    sql: str,
+    parameters: list[str | int],
+    period: str | None,
+    bill_id: int | None,
+) -> list[dict]:
     if period is not None:
         sql += " AND bill.billing_period = ?"
         parameters.append(period)

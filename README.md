@@ -97,6 +97,9 @@ python -m scripts.seed example-after-registration demo-data/example.sqlite3
 
 Continue with D02–D20. Before approval, the student should see room 101 at **4/4**. In **Utility bills**, choose `2026-10` and select **Find bills** to see B01, totaling **CNY 60** and marked unpaid. **Show all bills** lists the signed-in student's bills across periods. After approval, the student should see room 102 as their only current assignment. B01 and the original maintenance request should still refer to room 101. [Example Set, pages 1–3](3170_ExampleSet.pdf)
 
+- **D11, Student information.** Search for `zhen001`, open **Edit phone** on the matching row, and save the number. Search also accepts part of a name or a complete phone number. Compare usernames when students share a name. **Show all students** opens the full list.
+- **D14, Payment status.** Enter `zhen001` under **Student username** and `B01` under **Bill number**, then select **Find bills**. The result should show **room 101, CNY 60, Unpaid**. Any combination of student name, username, billing month, and bill number can be used. **Show all bills** clears the filters and lists all student bills.
+
 For the four boundary cases, start from independent copies of the completed Example Set database. Stop the server before making the copies and run one case per copy.
 
 | Case | Input and expected result |

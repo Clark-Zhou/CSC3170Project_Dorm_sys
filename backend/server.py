@@ -179,7 +179,20 @@ class DormitoryHandler(BaseHTTPRequestHandler):
             return 200, {"profile": dormitory.update_phone(db, account["id"], data.get("phone"))}, None
         if route == ("GET", "/api/bills"):
             require_role(account, "student")
-            return 200, {"bills": fetch_bills(db, account["id"], query)}, None
+            period, bill_id = bill_filters(query_filters(query))
+            return 200, {"bills": dormitory.list_bills(db, account["id"], period, bill_id)}, None
+        if route == ("GET", "/api/students"):
+            require_role(account, "administrator")
+            search = text_filter(query_filters(query), "search")
+            return 200, {"students": dormitory.list_students(db, search)}, None
+        if route == ("GET", "/api/payment-status"):
+            require_role(account, "administrator")
+            filters = query_filters(query)
+            period, bill_id = bill_filters(filters)
+            bills = dormitory.list_payment_status(
+                db, text_filter(filters, "full_name"), text_filter(filters, "username"), period, bill_id
+            )
+            return 200, {"bills": bills}, None
         student_route = re.fullmatch(r"/api/students/([A-Za-z0-9_]{1,40})/(profile|bills)", path)
         if student_route is not None:
             username, resource = student_route.groups()
@@ -190,7 +203,8 @@ class DormitoryHandler(BaseHTTPRequestHandler):
             if self.command == "POST" and resource == "profile":
                 return 200, {"profile": dormitory.update_phone(db, student_id, data.get("phone"))}, None
             if self.command == "GET" and resource == "bills":
-                return 200, {"bills": fetch_bills(db, student_id, query)}, None
+                period, bill_id = bill_filters(query_filters(query))
+                return 200, {"bills": dormitory.list_bills(db, student_id, period, bill_id)}, None
         if route == ("GET", "/api/rooms"):
             return 200, {"rooms": dormitory.list_rooms(db)}, None
         if route == ("GET", "/api/assignment"):
@@ -274,12 +288,24 @@ def require_role(account: dict, role: str) -> None:
         raise RequestError(403, "Your account cannot perform this operation.")
 
 
-# Parse optional period and bill ID filters before querying a student's bills.
-def fetch_bills(db: sqlite3.Connection, student_id: int, query: str) -> list[dict]:
+# Parse URL query parameters and limit the number of fields.
+def query_filters(query: str) -> dict[str, list[str]]:
     try:
-        filters = parse_qs(query, keep_blank_values=True, max_num_fields=16)
+        return parse_qs(query, keep_blank_values=True, max_num_fields=16)
     except ValueError as error:
-        raise RequestError(400, "Too many bill filters.") from error
+        raise RequestError(400, "Too many query filters.") from error
+
+
+# Read an optional text filter and reject repeated values.
+def text_filter(filters: dict[str, list[str]], field: str) -> str:
+    values = filters.get(field, [""])
+    if len(values) != 1:
+        raise RequestError(400, f"Enter only one value for {field}.")
+    return values[0].strip()
+
+
+# Validate and normalize optional month and bill ID filters.
+def bill_filters(filters: dict[str, list[str]]) -> tuple[str | None, int | None]:
     periods = filters.get("period")
     bill_ids = filters.get("bill_id")
     period = None
@@ -294,7 +320,7 @@ def fetch_bills(db: sqlite3.Connection, student_id: int, query: str) -> list[dic
         bill_id = int(bill_ids[0])
         if bill_id > MAX_SQLITE_ID:
             raise RequestError(400, "Enter one valid bill ID.")
-    return dormitory.list_bills(db, student_id, period, bill_id)
+    return period, bill_id
 
 
 # Build a cookie limited to the application and protected from script access.

@@ -6,7 +6,8 @@ const state = {
   registering: false,
   renderId: 0,
   billPeriod: null, // An empty string selects all bills.
-  studentSearch: { username: "", period: "", bill_id: "" },
+  studentSearch: null,
+  paymentSearch: null,
 };
 
 const studentPages = {
@@ -15,7 +16,7 @@ const studentPages = {
 };
 const administratorPages = {
   overview: "Overview", transfers: "Room changes", maintenance: "Maintenance",
-  rooms: "Room status", students: "Student records", profile: "My profile",
+  rooms: "Room status", students: "Student information", payments: "Payment status", profile: "My profile",
 };
 const statusNames = {
   pending: "Pending", approved: "Approved", rejected: "Rejected",
@@ -167,7 +168,8 @@ async function openPortal({ account, session_id }) {
   state.account = account;
   state.sessionId = session_id;
   state.billPeriod = null;
-  state.studentSearch = { username: "", period: "", bill_id: "" };
+  state.studentSearch = null;
+  state.paymentSearch = null;
   const pages = account.role === "student" ? studentPages : administratorPages;
   let links = "";
   for (const [view, label] of Object.entries(pages)) {
@@ -371,24 +373,29 @@ async function roomsView() {
 }
 
 // Build a query string from filled billing filters.
-function billingQuery({ period, bill_id }) {
+function billingQuery({ full_name, username, period, bill_id }) {
   const query = new URLSearchParams();
+  if (full_name) query.set("full_name", full_name);
+  if (username) query.set("username", username);
   if (period) query.set("period", period);
   if (bill_id) query.set("bill_id", bill_id.replace(/^[Bb]/, "").replace(/^0+(?=[0-9])/, ""));
   return query.size ? `?${query}` : "";
 }
 
 // Format original billing room, exact utility amounts, and payment status.
-function billsTable(bills) {
+function billsTable(bills, showStudent = false) {
   let rows = "";
   for (const bill of bills) {
-    rows += `<tr><td>B${String(bill.id).padStart(2, "0")}</td><td>${escapeHtml(bill.billing_period)}</td>
+    const student = showStudent ? `<td>${escapeHtml(bill.student_name)} (${escapeHtml(bill.student_username)})</td>` : "";
+    rows += `<tr><td>B${String(bill.id).padStart(2, "0")}</td>${student}<td>${escapeHtml(bill.billing_period)}</td>
       <td>${escapeHtml(bill.building)} · ${escapeHtml(bill.room)}</td>
       <td class="amount">${currency.format(bill.water_fee_cents / 100)}</td>
       <td class="amount">${currency.format(bill.electricity_fee_cents / 100)}</td>
       <td class="amount">${currency.format(bill.total_fee_cents / 100)}</td><td>${badge(bill.status)}</td></tr>`;
   }
-  return table(["Bill", "Period", "Billed room", "Water", "Electricity", "Total", "Payment"], rows, "No bills match the selected filters.");
+  const headings = ["Bill", "Period", "Billed room", "Water", "Electricity", "Total", "Payment"];
+  if (showStudent) headings.splice(1, 0, "Student");
+  return table(headings, rows, "No bills match the selected filters.");
 }
 
 // Show bills only after the student chooses a month or requests all bills.
@@ -406,35 +413,67 @@ async function billsView() {
   return filters + panel(heading, billsTable(bills));
 }
 
-// Render a saved profile and the phone-only edit form.
-function profileForm(profile, action) {
-  return `<dl class="details"><dt>Name</dt><dd>${escapeHtml(profile.full_name)}</dd><dt>Username</dt><dd>${escapeHtml(profile.username)}</dd></dl>
-    <form class="form-row field-limit" data-action="${action}" data-username="${escapeHtml(profile.username)}">
+// Render the phone editor for a specific account.
+function phoneForm(profile, action) {
+  return `<form class="form-row field-limit" data-action="${action}" data-username="${escapeHtml(profile.username)}">
       <label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="32" required value="${escapeHtml(profile.phone)}"></label>
       <button type="submit">Save phone</button></form>`;
 }
 
-// Find a student's profile and bills while preserving the lookup controls.
-async function studentRecordsView() {
-  const { username, period, bill_id } = state.studentSearch;
-  const lookup = panel("Find a student", `<form class="form-row" data-action="student-search">
-    <label>Username<input name="username" required maxlength="40" value="${escapeHtml(username)}"></label>
+// Render contact details and the editor for the signed-in account.
+function profileForm(profile) {
+  return `<dl class="details"><dt>Name</dt><dd>${escapeHtml(profile.full_name)}</dd><dt>Username</dt><dd>${escapeHtml(profile.username)}</dd></dl>
+    ${phoneForm(profile, "own-phone")}`;
+}
+
+// Report a failed lookup while keeping the search form visible.
+function lookupError(error) {
+  return `<div class="notice error">
+    <p class="notice-text" role="status">${escapeHtml(error.message)}</p>
+    <button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss message">×</button>
+  </div>`;
+}
+
+// Search students and give each matching account its own phone editor.
+async function studentInformationView() {
+  const search = state.studentSearch;
+  const lookup = panel("Find students", `<form class="form-row" data-action="student-search">
+    <label>Name, username, or phone<input name="search" maxlength="100" value="${escapeHtml(search)}"></label>
+    <button type="submit">Find students</button>
+    <button class="secondary" type="submit" value="all">Show all students</button></form>`);
+  if (search === null) return lookup;
+  try {
+    const { students } = await api(search ? `students?search=${encodeURIComponent(search)}` : "students");
+    let rows = "";
+    for (const student of students) {
+      rows += `<tr><td>${escapeHtml(student.full_name)}</td><td>${escapeHtml(student.username)}</td>
+        <td>${escapeHtml(student.phone || "—")}</td>
+        <td><details class="student-phone-editor"><summary>Edit phone</summary>
+          ${phoneForm(student, "student-phone")}</details></td></tr>`;
+    }
+    return lookup + panel("Students", table(["Name", "Username", "Phone", "Actions"], rows, "No students match your search."));
+  } catch (error) {
+    return lookup + lookupError(error);
+  }
+}
+
+// Search payment records using the administrator's selected filters.
+async function paymentStatusView() {
+  const filters = state.paymentSearch;
+  const { full_name, username, period, bill_id } = filters || {};
+  const lookup = panel("Find bills", `<form class="form-row" data-action="payment-search">
+    <label>Student name<input name="full_name" maxlength="100" value="${escapeHtml(full_name)}"></label>
+    <label>Student username<input name="username" maxlength="40" value="${escapeHtml(username)}"></label>
     <label>Billing month<input name="period" type="month" value="${escapeHtml(period)}"></label>
     <label>Bill number<input name="bill_id" pattern="[Bb]?[0-9]+" value="${escapeHtml(bill_id)}"></label>
-    <button type="submit">Find student</button></form>`);
-  if (!username) return lookup;
-  const student = `students/${encodeURIComponent(username)}`;
+    <button type="submit">Find bills</button>
+    <button class="secondary" type="submit" value="all" formnovalidate>Show all bills</button></form>`);
+  if (filters === null) return lookup;
   try {
-    const [{ profile }, { bills }] = await Promise.all([
-      api(`${student}/profile`), api(`${student}/bills${billingQuery({ period, bill_id })}`),
-    ]);
-    return lookup + panel("Student profile", profileForm(profile, "student-phone"))
-      + panel("Student bills", billsTable(bills));
+    const { bills } = await api(`payment-status${billingQuery(filters)}`);
+    return lookup + panel("Student bills", billsTable(bills, true));
   } catch (error) {
-    return lookup + `<div class="notice error">
-      <p class="notice-text" role="status">${escapeHtml(error.message)}</p>
-      <button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss message">×</button>
-    </div>`;
+    return lookup + lookupError(error);
   }
 }
 
@@ -446,9 +485,10 @@ async function renderView(view, role) {
   if (view === "maintenance") return maintenanceView(administrator);
   if (view === "rooms") return roomsView();
   if (view === "bills") return billsView();
-  if (view === "students") return studentRecordsView();
+  if (view === "students") return studentInformationView();
+  if (view === "payments") return paymentStatusView();
   const { profile } = await api("profile");
-  return panel("Contact details", profileForm(profile, "own-phone"));
+  return panel("Contact details", profileForm(profile));
 }
 
 // Submit a form in the workspace and keep its values on failure.
@@ -479,7 +519,18 @@ async function submitWorkspace(event) {
     } else if (action === "bills") {
       state.billPeriod = button.value === "all" ? "" : values.period || null;
     } else if (action === "student-search") {
-      state.studentSearch = { ...values, username: values.username.trim() };
+      const search = values.search.trim();
+      if (!search && button.value !== "all") throw new Error("Enter a name, username, or phone number.");
+      state.studentSearch = button.value === "all" ? "" : search;
+    } else if (action === "payment-search") {
+      const filters = {
+        full_name: values.full_name.trim(), username: values.username.trim(),
+        period: values.period, bill_id: values.bill_id,
+      };
+      if (button.value !== "all" && !Object.values(filters).some(Boolean)) {
+        throw new Error("Enter at least one bill filter.");
+      }
+      state.paymentSearch = button.value === "all" ? {} : filters;
     }
     if (renderId === state.renderId) {
       setNotice("notice", message);
