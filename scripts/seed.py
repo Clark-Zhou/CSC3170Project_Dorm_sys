@@ -13,6 +13,7 @@ EXAMPLE_ROOMS = (101, 102, 103)
 DEMO_ROOMS = (201, 202, 203)
 OTHER_OCCUPANTS = (3, 3, 4)
 STUDENT_USERNAME = "zhen001"
+DEMO_STUDENT_PASSWORD = "Zhen12345"
 BILLING_PERIOD = "2026-10"
 
 
@@ -69,7 +70,7 @@ def seed_new_database(path: Path, dataset: str) -> None:
             seed_rooms(connection, rooms)
             if dataset == "demo":
                 student_id = add_account(
-                    connection, STUDENT_USERNAME, "Zhen12345", "Xuesheng Zhen", "student"
+                    connection, STUDENT_USERNAME, DEMO_STUDENT_PASSWORD, "Xuesheng Zhen", "student"
                 )
                 connection.execute(
                     "INSERT INTO current_assignments (student_id, room_id) VALUES (?, ?)",

@@ -6,13 +6,19 @@ A campus housing portal for students and dormitory administrators. Students can 
 
 Use Python 3.13 and a modern browser. The project was verified with Python 3.13.4 and its bundled SQLite 3.49.1. The server uses the Python standard library, and the browser client uses HTML, CSS, and JavaScript. There are no packages to install or frontend assets to build.
 
-From the project root, run these PowerShell commands to prepare the Test Set and start the portal.
+Start with the shortcut from the project root. It creates `demo-data/demo.sqlite3` on the first run and reopens it on later runs.
 
 ```powershell
-New-Item -ItemType Directory -Force demo-data
-python -m scripts.seed demo demo-data/demo.sqlite3
-python -m backend.server demo-data/demo.sqlite3
+python -m scripts.demo
 ```
+
+With the server running, open a second terminal at the project root to check the homepage, student login, and initial assignment.
+
+```powershell
+python -m scripts.demo --check
+```
+
+On fresh Test Set data, the check prints `PASS: homepage, student login, and initial assignment`. If either shortcut fails, use the [step-by-step commands](#troubleshoot-with-the-original-commands) below to identify which step failed.
 
 Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for one role and a private window for the other so that their sessions stay separate.
 
@@ -21,7 +27,44 @@ Open the [local portal](http://127.0.0.1:8000). Use a regular browser window for
 | Student, Xuesheng Zhen | `zhen001` | `Zhen12345` |
 | Administrator, Laoshi Jia | `jia001` | `Jia12345` |
 
-Press **Ctrl+C** in the server terminal to stop it. To reopen an existing database, run only the server command. If port 8000 is busy, run `python -m backend.server demo-data/demo.sqlite3 --port 8001` and open the [portal on port 8001](http://127.0.0.1:8001).
+Press **Ctrl+C** in the server terminal to stop it. If port 8000 is busy, start with `python -m scripts.demo --port 8001`, then run `python -m scripts.demo --check --port 8001` and open the [portal on port 8001](http://127.0.0.1:8001).
+
+### Open an existing database
+
+Use the shorter backend command when the database is already initialized.
+
+```powershell
+python -m backend demo-data/example.sqlite3
+```
+
+Pass the path to the database you want to open. To choose another port, append `--port 8001`. The original equivalent is `python -m backend.server demo-data/example.sqlite3`.
+
+### Troubleshoot with the original commands
+
+Use the commands below when the shortcut reports an error. If the database already exists, start with the server command. To diagnose against fresh data, choose a new filename for both commands.
+
+```powershell
+New-Item -ItemType Directory -Force demo-data
+python -m scripts.seed demo demo-data/demo.sqlite3
+python -m backend.server demo-data/demo.sqlite3
+```
+
+With the server running, run the original HTTP check from a second PowerShell terminal. If you chose a different port, change it in `$base`.
+
+```powershell
+$base = 'http://127.0.0.1:8000'
+if ((Invoke-WebRequest -UseBasicParsing "$base/").StatusCode -ne 200) {
+    throw 'Portal homepage failed'
+}
+$credentials = @{ username = 'zhen001'; password = 'Zhen12345' } | ConvertTo-Json
+Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' `
+    -Body $credentials -SessionVariable student | Out-Null
+$room = (Invoke-RestMethod "$base/api/assignment" -WebSession $student).assignment
+if ($room.number -ne '201' -or $room.occupancy -ne 4) {
+    throw 'Expected room 201 with 4 occupants'
+}
+'PASS: homepage, student login, and initial assignment'
+```
 
 ## Reproduce the course cases
 
@@ -41,7 +84,7 @@ Stop any server using port 8000, then prepare a separate database for rooms 101â
 ```powershell
 New-Item -ItemType Directory -Force demo-data
 python -m scripts.seed example demo-data/example.sqlite3
-python -m backend.server demo-data/example.sqlite3
+python -m backend demo-data/example.sqlite3
 ```
 
 On the sign-in page, select **Create a student account** and complete D01 with the student credentials above. Before signing in, run this command from a second terminal at the project root. It adds the Room 101 assignment and bill B01 for the newly registered account, as specified in the Example Set.
@@ -65,7 +108,7 @@ Check the browser feedback and the stored rows in `current_assignments`, `room_c
 
 ### Reset and repeat
 
-The seed and server commands use the database path supplied on the command line. To start a new run, choose a fresh filename such as `demo-data/demo-retake.sqlite3` and use it in both commands. The `demo` and `example` commands protect existing files from overwrite. The post-registration command can be rerun safely after B01 has been added. To create an empty database, run `python -m backend.database demo-data/empty.sqlite3` after creating the parent directory.
+For a fresh recording, choose a new filename and run `python -m scripts.demo --database demo-data/demo-recording.sqlite3`. With the original commands, use the same new path for both the seed and server commands. The `demo` and `example` seed commands protect existing files from overwrite. The post-registration command can be rerun safely after B01 has been added. To create an empty database, run `python -m backend.database demo-data/empty.sqlite3` after creating the parent directory.
 
 ## Architecture and database
 
@@ -100,6 +143,6 @@ The script compares the actual pending-queue query with and without a candidate 
 
 Use the final code for the recording. Keep the video within **six minutes** and explain the workflow in English. For D-U3, show how the server reads the current assignment. For D-U5, show the SQL that records and tracks a pending application. For D-A2, show the approval SQL and explain the affected tables and transaction boundary. Show the separate browser and Python processes, then trace one request through HTTP, Python, and SQLite. The query-plan comparison can be the final segment. [Test Set, pages 1â€“3](<3170_TestSet(2).pdf>)
 
-Submit one package to Blackboard with the source code, setup and initialization files, and the demo video. Leave generated databases, `demo-data/`, and Python caches out of the archive. [Project specification, pages 1 and 7](<Project_CSC3170_2026_preview(1).pdf>)
+Submit one package to Blackboard with the source code, setup and initialization files, and the demo video. Leave generated databases, `demo-data/`, and Python caches out of the archive. Git ignores `__pycache__/` and compiled Python files. If preparing the archive by hand, omit them when selecting files. [Project specification, pages 1 and 7](<Project_CSC3170_2026_preview(1).pdf>)
 
 See the [requirements summary](docs/requirements.md) and [project plan](docs/project-plan.md) for the course requirements and implementation milestones. Both documents are in Chinese.

@@ -283,11 +283,11 @@ def session_cookie(token: str, max_age: int) -> str:
 
 
 # Validate the database and run the local HTTP server.
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Run the dormitory HTTP API.")
     parser.add_argument("database", type=Path, help="Path to an initialized SQLite database.")
     parser.add_argument("--port", type=int, default=8000, help="Local HTTP port (default: 8000).")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.database.is_file():
         parser.error("Initialize the database before starting the server.")
     if not 1 <= args.port <= 65535:
