@@ -101,3 +101,31 @@
 | `created_at` | `TEXT` | Required, defaults to `CURRENT_TIMESTAMP` | Records when the issue was reported. |
 
 **Design rationale.** A student can submit multiple reports, and each report keeps its original room after the student moves. A partial unique index on student, room, and issue prevents duplicate open reports. Once a report is completed, the same issue can be reported again. The server enforces the order of status changes.
+
+## Relationship Cardinalities
+
+| Relationship | Right-hand records per left-hand record | Left-hand records per right-hand record |
+| --- | --- | --- |
+| Building → room | Zero or more rooms | Exactly one building |
+| Student account → current assignment | Zero or one current assignment | Exactly one student |
+| Room → current assignment | Zero up to the room's bed capacity | Exactly one room |
+| Student account → room-change request | Zero or more requests | Exactly one applicant |
+| Administrator account → room-change request | Zero or more decided requests | Zero while pending, exactly one after a decision |
+| Source room → room-change request | Zero or more requests | Exactly one source room |
+| Target room → room-change request | Zero or more requests | Exactly one target room |
+| Student account → bill | Zero or more bills | Exactly one student |
+| Room → bill | Zero or more bills | Exactly one billed room |
+| Student account → maintenance request | Zero or more reports | Exactly one reporting student |
+| Room → maintenance request | Zero or more reports | Exactly one reported room |
+
+Foreign keys verify that referenced accounts exist. The server checks that applicants are students and that decision-makers are administrators. The source and target room are two separate references to the same table, so each room can appear in either role across different requests.
+
+## Room-Change Approval Transaction
+
+For a request to move from room 201 to room 202, the API checks the administrator's role before calling `decide_room_change`. The service then performs these steps in SQLite.
+
+1. Start a write transaction with `BEGIN IMMEDIATE` and read the request. If it is already approved, return the existing decision without issuing an update.
+2. Verify that the request is pending, that the student's current room still matches room 201, and that room 202 has a free bed.
+3. Update `current_assignments.room_id` to room 202. Update the request to `approved` and record the administrator ID and decision time. Commit both updates together. An error rolls back the transaction.
+
+SQLite allows one writer at a time. If two administrators try to approve moves to the same last bed, the second transaction can check availability only after it acquires the write lock. If the first approval has filled room 202, the second approval leaves its request pending and its student in the original room. The database capacity trigger also checks the move when the assignment is updated.
