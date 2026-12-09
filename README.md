@@ -124,9 +124,11 @@ The browser frontend and the Python backend run as separate processes and commun
 | [frontend/](frontend/) | HTML, CSS, and JavaScript for students and administrators |
 | [backend/](backend/) | [HTTP server](backend/server.py), [business logic and SQL](backend/dormitory.py), password handling, database access, and [schema](backend/schema.sql) |
 | [scripts/](scripts/) | [Test data initialization](scripts/seed.py) and [query-plan comparison](scripts/query_analysis.py) |
-| [docs/](docs/) | [Database design](docs/database-design.md), requirements, project plan, and analysis notes |
+| [docs/](docs/) | [Database design](docs/database-design.md), [requirements and verification](docs/requirements.md), [query-plan analysis](docs/query-analysis.md), and [recording guide](docs/recording-guide.pdf) |
 
 The schema uses separate tables for accounts, buildings, rooms, current assignments, room-change requests, bills, and maintenance requests. A student can have at most one current assignment. Occupancy is calculated from assignments, so moving a student updates both room counts without storing a separate counter. Approval checks availability and updates the request and assignment in one transaction. Bills and maintenance requests keep their original room references. Partial unique indexes enforce one pending room change per student and one open report per student, room, and issue.
+
+See the [database design](docs/database-design.md) for table definitions, relationship cardinalities, the division between SQLite constraints and server rules, and the approval transaction.
 
 ### Representative SQL queries
 
@@ -146,8 +148,6 @@ The script compares the actual pending-queue query with and without a candidate 
 
 ## Recording and submission
 
-Use the final code for the recording. Keep the video within **six minutes** and explain the workflow in English. For D-U3, show how the server reads the current assignment. For D-U5, show the SQL that records and tracks a pending application. For D-A2, show the approval SQL and explain the affected tables and transaction boundary. Show the separate browser and Python processes, then trace one request through HTTP, Python, and SQLite. The query-plan comparison can be the final segment. [Test Set, pages 1–3](<3170_TestSet(2).pdf>)
+Use the final code for the recording. Keep the video within **six minutes** and narrate in English. For D-U3, show how the server reads the current assignment. For D-U5, show the SQL that records and tracks the pending application. For D-A2, explain the approval SQL, the affected tables, and the transaction boundary. Show the separate browser and Python processes, then trace one request through HTTP, Python, and SQLite and back to the browser. The [shot-by-shot recording guide](docs/recording-guide.pdf) includes timing, on-screen actions, and narration. [Test Set, pages 1–3](<3170_TestSet(2).pdf>)
 
-Submit one package to Blackboard with the source code, setup and initialization files, and the demo video. Leave generated databases, `demo-data/`, and Python caches out of the archive. Git ignores `__pycache__/` and compiled Python files. If preparing the archive by hand, omit them when selecting files. [Project specification, pages 1 and 7](<Project_CSC3170_2026_preview(1).pdf>)
-
-See the [requirements summary](docs/requirements.md) and [project plan](docs/project-plan.md) for the course requirements and implementation milestones. Both documents are in Chinese.
+Submit one package to Blackboard by the updated deadline of **December 9, 2026**. Include the final demo video, `README.md`, `backend/`, `frontend/`, `scripts/`, and the supporting English documentation in `docs/`. The three course PDFs are retained locally as linked references. Exclude `.git/`, `demo-data/`, generated SQLite databases and sidecar files, and Python bytecode caches from the submission archive. [Project specification, pages 1 and 7](<Project_CSC3170_2026_preview(1).pdf>)

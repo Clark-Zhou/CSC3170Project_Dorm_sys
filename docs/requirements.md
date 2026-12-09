@@ -1,92 +1,67 @@
-# CSC3170 宿舍管理系统需求与限制
+# Requirements and Verification
 
-这份文档汇总课程通用要求和宿舍管理系统相关条目。项目自身的技术选型、状态规则和补充验收见 [项目计划](project-plan.md)。页码按 PDF 从第一页开始计数。
+This project implements the Campus Housing scenario for CSC3170. The school materials define the assessment scope. The updated submission deadline is December 9, 2026.
 
-## 课程主规格
+## Project Requirements
 
-| 范围 | 需求与限制 |
+| Area | Implementation and evidence |
 | --- | --- |
-| 项目范围与独立完成 | 个人项目，占课程总评 30%。从五个场景中选一个。定义两个角色和完整可用的业务流程，写明并解释业务假设和约束。没有固定的最少功能数量。严禁抄袭，作者应能理解、验证和讲解提交系统。 |
-| 客户端与服务端 | 至少两个独立运行的进程通过 HTTP、套接字或 RPC 等网络接口通信。数据库访问由服务端负责。CLI、网页和移动客户端均可，应能清楚演示操作，并一致处理网络与数据库错误。 |
-| 数据库设计 | 说明实体、字段、关系及基数，标明主键和外键，选用合适的数据类型，解释规范化和设计取舍，并说明数据库实际执行的约束和引用行为。 |
-| 测试数据 | 提供一套小型、确定性数据验证正常、边界、无效、重复和空结果，再提供一套足以观察索引与查询计划的较大数据。记录数据来源或生成方式及覆盖理由。文档举例允许用 LLM 生成约 30–50 条功能种子记录，须人工检查有效性；性能数据没有固定体量门槛。 |
-| SQL 与查询分析 | 实现所选工作流的 SQL。除基本 CRUD 外，至少有三条服务于实际业务的非平凡查询，例如多表连接、分组聚合、子查询、CTE、集合运算或窗口函数。说明各条查询的业务用途和预期结果，体现索引选择与查询计划分析。 |
-| 验证范围 | 验证重复键、缺必填值、无效外键和删除或更新行为；验证容量与状态等业务边界；验证复杂查询的空结果、单行、多行及边界结果；验证异常输入有清楚反馈，服务能继续运行且数据库保持一致。 |
-| 复现及提交 | 向 Blackboard 提交一次完整项目包，含源码、依赖及复现说明、必要的初始化文件和结构化 Demo 视频。演示必须与提交版本一致。主规格不允许迟交。 |
+| Scope | One dormitory management system with student and administrator roles, linked workflows, and documented business assumptions. |
+| Architecture | A browser client and a Python HTTP server run as separate processes. The server checks identity and permissions and performs SQLite operations. |
+| Database design | Seven tables, documented keys and cardinalities, enforced references and capacity rules, and an atomic room-change approval. See the [database design](database-design.md). |
+| Test data | The seed script builds independent Test Set and Example Set databases, using the course fixtures and synthetic background residents. The analysis script generates a larger data set for index comparison. |
+| SQL | Current assignment and roommates, room occupancy and vacancies, and the pending room-change queue use joins, aggregation, and subqueries. See the [README query summary](../README.md#representative-sql-queries) and [query-plan analysis](query-analysis.md). |
+| Submission | Submit the final source, setup and initialization files, and an English-narrated demo in one Blackboard package. The video uses the submitted version and runs for at most six minutes. |
 
-[课程主规格，第 1–5、7、13–14 页](<../Project_CSC3170_2026_preview(1).pdf>)
+[Course specification, pages 1–5, 7–8, and 13–14](<../Project_CSC3170_2026_preview(1).pdf>)
 
-### 宿舍场景
+Students register, sign in, update their contact details, view their current room and roommates, request a move, view utility bills, and submit or edit eligible maintenance reports. Administrators sign in, update their contact details and student phone numbers, approve or reject moves, view occupancy and payment status, and process maintenance reports.
 
-- **学生**可注册、登录和修改资料；查看楼栋、房间及室友；提交换宿申请；查看水电等费用；提交或修改报修。
-- **管理员**可登录和修改本人资料；审批或拒绝换宿；查看入住、空床和缴费状态；处理报修并更新状态。
-- **功能范围的依据**是完整业务流程。以上是主规格的场景说明，管理员编辑学生联系方式、学生查询报修状态等操作由下方的 Example Set 细化。
+## Example Set
 
-[课程主规格，第 8 页](<../Project_CSC3170_2026_preview(1).pdf>) · [Example Set，第 2–3 页](../3170_ExampleSet.pdf)
+Use rooms 101–103. The seed script pre-creates the administrator and assigns 3, 3, and 4 background residents. Register the student in D01, then run the post-registration seed step to assign the student to room 101 and add bill B01. The bill covers October 2026, totals CNY 60 (CNY 20 water plus CNY 40 electricity), and starts unpaid. Keep the roles in separate sessions and reuse the actual request and report IDs returned by the portal. See [setup and execution steps](../README.md#example-set-for-functional-testing).
 
-## Example Set 自测要求
-
-### 准备与运行
-
-- 课程公布的项目截止日期为 **2026 年 12 月 4 日**。按所选场景运行 Part A，再按每条用例的 Given 状态分别重置并运行 Part B。
-- 预建管理员 Laoshi Jia（`jia001` / `Jia12345`）。学生 Xuesheng Zhen（`zhen001` / `Zhen12345`）通过 D01 注册。两种角色分别保留独立登录会话。
-- 房间 101、102、103 的容量均为 4，初始另有 3、3、4 人。D01 后让学生入住 101，并加入 B01。B01 属于该学生和 101，账期 2026-10，水费 CNY 20、电费 CNY 40、合计 CNY 60，状态未缴。
-- 可用初始化脚本或现有管理工具准备数据。替换示例 ID 时使用系统实际返回的 ID，并在后续用例沿用。业务输入和结果可以使用等价界面及措辞。文档中的相对日期应在输入前换成实际日期，宿舍用例的 B01 使用固定账期。
-- 核对客户端反馈和实际数据库状态。失败操作不得遗留部分记录、重复活动关系、错误计数或无效引用。
-
-[Example Set，第 1–2 页](../3170_ExampleSet.pdf)
-
-### Part A 标准流程
-
-| 用例 | 操作与预期 |
+| Cases | Workflow and expected results |
 | --- | --- |
-| D01–D04 | 学生注册、登录、填写电话 `13800000001` 并查看住宿。应显示 101、楼栋、室友及 4/4 入住。 |
-| D05–D06 | 学生申请换到 102，记录 A1 待审且住宿和人数不变；按 2026-10 查询 B01 的费用明细及未缴状态。 |
-| D07–D08 | 为 101 提交 `Desk lamp does not work`，得到待处理 R1；将其描述改为 `Desk lamp beside the window does not work`，保留原记录。 |
-| D09–D11 | 管理员登录，将本人电话改为 `13900000002`，将学生电话改为 `13800000002`，学生分配及其他资料保持原值。 |
-| D12–D14 | 批准 A1 后学生入住 102。101、102、103 入住数为 3/4、4/4、4/4，空位为 1、0、0。B01 仍未缴，金额和原账单关联保留。 |
-| D15–D18 | 管理员把 R1 更新为处理中、再更新为已完成。学生查看住宿只有一条当前分配，房间为 102；查看 R1 显示已完成、仍关联 101。 |
-| D19–D20 | 学生申请调回 101，A2 待审期间仍在 102。管理员拒绝后，分配和人数仍保持原值。 |
+| D01–D04 | Register and sign in as the student, save phone number `13800000001`, and view room 101 with building, roommates, and 4/4 occupancy. |
+| D05–D06 | Request room 102. The pending application leaves the current room and occupancy unchanged. Find the original unpaid B01. |
+| D07–D08 | Submit `Desk lamp does not work` for room 101. Update the original pending report to `Desk lamp beside the window does not work`. |
+| D09–D11 | Sign in as administrator. Save the administrator's phone as `13900000002` and the student's phone as `13800000002`. The student's assignment and other fields stay the same. |
+| D12–D14 | Approve the move to 102. Rooms 101–103 have occupancies of 3/4, 4/4, and 4/4 and vacancies of 1, 0, and 0. B01 is still unpaid and billed to 101. |
+| D15–D18 | Start and complete the maintenance report. The student's single current assignment is 102. The completed report still refers to 101. |
+| D19–D20 | Request a move back to 101 and reject it as the administrator. The student remains in 102 and occupancy stays the same. |
+| D-E1 | Given a student in room 102, requesting room 102 returns an error and creates no actionable request. |
+| D-E2 | Requesting full room 103 returns an error and preserves the assignment and occupancy. |
+| D-E3 | Resubmitting `Tap is leaking` for room 102 returns the existing open report. A different issue or a new occurrence after completion can be filed. |
+| D-E4 | Reapproving a processed request returns its existing decision and preserves the single current assignment and room counts. |
 
-[Example Set，第 2–3 页](../3170_ExampleSet.pdf)
+Run D-E1–D-E4 independently from their stated starting conditions. [Example Set, pages 1–3](../3170_ExampleSet.pdf)
 
-### Part B 边界用例
+## Test Set and Demo
 
-| 用例 | 起始状态与预期 |
+The starting occupancies for rooms 201–203 are 4/4, 3/4, and 4/4. The student starts in 201 with no pending move. R501 is an open report for `Ceiling light does not work` in room 201.
+
+| Cases | Actions in order |
 | --- | --- |
-| D-E1 | 学生住在 102 时再次申请 102。说明已住该房间，不能产生可审批申请或改变分配。 |
-| D-E2 | 学生住在 102 时申请满员的 103。报告满员，保留原分配，103 不得超容量。 |
-| D-E3 | 已有同一学生在 102 提交的未结案问题 `Tap is leaking`。再次提交时提示或返回原单。不同问题及结案后的新发生均可提交。 |
-| D-E4 | A1 已批准、学生已在 102，101 为 3/4、102 为 4/4。再次批准时提示已处理或返回已有结果，分配和人数保持原值。 |
+| D-U1–D-U2 | Sign in as the student and check the current assignment. |
+| D-U3 ★ | Request current room 201 and explain the current-assignment lookup. |
+| D-U4 | Request full room 203. |
+| D-U5 ★ | Request room 202. Show the SQL that inserts and reads the pending request. Keep the returned ID for both approvals. |
+| D-U6–D-U7 | Repeat the ceiling-light report and open the returned R501. |
+| D-A1 | Sign in as administrator. |
+| D-A2 ★ | Approve the move. Explain the SQL, table relationships, and transaction boundary. |
+| D-A3 | Repeat approval using the same request ID. |
+| D-A4–D-A5 | Move R501 through In progress and Completed. |
+| D-A6 | Show the final occupancies and vacancies for rooms 201–203. |
 
-[Example Set，第 3 页](../3170_ExampleSet.pdf)
+Show each case in order on the final system. Capture inputs and actual results. If a result differs from the expected workflow, explain the cause and its effect on later steps. Include English narration, independent client and server processes, one complete request trace, and a short reflection or additional demonstration. [Test Set, pages 1–3](<../3170_TestSet(2).pdf>) · [Recording guide](recording-guide.pdf)
 
-## Test Set 演示要求
+## Verification Summary
 
-录制前预建两个账号。房间 201、202、203 容量均为 4，分别已有 4、3、4 人。201 是 `zhen001` 的当前房间。该学生没有待审换宿，唯一未结案报修是 201 的 R501，问题为 `Ceiling light does not work`，状态 `Pending`。
-
-| 用例 | 按顺序演示的操作 |
+| Check | Observed result |
 | --- | --- |
-| D-U1、D-U2 | 学生登录，查看当前住宿分配。 |
-| D-U3 ★ | 申请当前房 201，指出检查所用的当前分配数据。 |
-| D-U4 | 申请满员的 203。 |
-| D-U5 ★ | 申请换到 202，展示记录和追踪换宿申请的 SQL。将返回的申请编号作为 A1。 |
-| D-U6、D-U7 | 对 201 再次提交 `Ceiling light does not work`，然后查看 R501。 |
-| D-A1 | 管理员登录。 |
-| D-A2 ★ | 批准 A1，展示审批 SQL，解释涉及的表、关系与事务边界。 |
-| D-A3 | 使用相同编号再次批准。 |
-| D-A4、D-A5 | 将 R501 更新为 `In progress`，再更新为 `Completed`。 |
-| D-A6 | 查看 201、202、203 的入住与空床情况。 |
-
-按指定顺序在最终提交系统上录制。普通用例显示输入和响应即可，星标用例还需解释数据库行为。界面将等价操作合并时可合并展示。结果有偏差时，解释原因及对后续操作的影响。Test Set 没有要求每个用例都通过，失败用例的清楚分析仍可能计入分析部分。
-
-[Test Set，第 1–3 页](<../3170_TestSet(2).pdf>)
-
-### 视频格式与评分
-
-- 总长约 **5–6 分钟**，上限 **6 分钟**。主规格写明超时每分钟扣 10%。视频必须有**英语口头讲解**，字幕可选，可以在录制操作后配音。界面、SQL、命令和输出应清晰可读。
-- 学生端约 2–2.5 分钟，管理员端约 1.5–2 分钟，两个角色合计约 4 分钟。后端约 1 分钟，展示独立的客户端和服务端进程，追踪一条请求从客户端到服务端、数据库再返回，并指出相关表、约束或事务。剩余约 1 分钟用于反思或补充演示，查询计划比较可放在这里。
-- **主规格评分口径**为数据库设计与实现 40%、测试与边界分析 25%、演示与说明 25%、可用性与复现 10%。
-- **后发 Test Set 评分口径**为代码与可复现性 30%、Test Set 完成度 20%、SQL 与数据库分析 20%、后端与系统设计 20%、反思与问题分析 10%。
-
-[课程主规格，第 1、13–14 页](<../Project_CSC3170_2026_preview(1).pdf>) · [Test Set，第 1–2 页](<../3170_TestSet(2).pdf>)
+| Test Set | All 13 cases passed in separate Chrome sessions. The student finished in 202, and R501 was completed for 201. |
+| Example Set | D01–D20 and D-E1–D-E4 passed over HTTP with SQLite checks. Student registration and entering `B01` in the payment form also passed in Chrome. |
+| Integrity and query boundaries | Duplicate keys, missing required values, invalid foreign keys, changes to referenced room keys, illegal status transitions, and capacity violations were rejected. Queries covered empty, one-row, and multi-row results, including a room with zero occupants. |
+| Concurrent approval | Two approvals competed for the last available bed. One succeeded, the other stayed pending, and the target remained at capacity. |
+| Reproducibility | The documented CLI initialized a fresh database and passed its homepage, login, and assignment checks from a clean copy. |

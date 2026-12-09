@@ -2,7 +2,15 @@
 
 - The seven tables below are defined in [schema.sql](../backend/schema.sql).
 - The application enables SQLite foreign key enforcement on each connection.
-- All foreign keys use `ON DELETE RESTRICT` to protect records that are still referenced.
+- All foreign keys use `ON DELETE RESTRICT` to protect referenced rows. Referenced keys are stable and use SQLite's default `ON UPDATE NO ACTION`.
+
+## Scope and Business Assumptions
+
+- A student can register before receiving a room. Initial room assignments and utility bills are imported during setup. The portal displays recorded payment status.
+- Occupancy is derived from current assignments. A pending move leaves the student's assignment intact, and approval is the operation that moves the student.
+- A maintenance report starts in the student's current room. Bills and maintenance reports retain their original room after a move.
+
+The schema separates accounts, buildings, and rooms from assignments and transaction records. Each building code and account profile is stored once. Occupancy, vacancy, and bill totals are calculated from their source records, so updates do not require synchronizing stored totals.
 
 ## Table 1. Accounts
 
@@ -119,6 +127,17 @@
 | Room → maintenance request | Zero or more reports | Exactly one reported room |
 
 Foreign keys verify that referenced accounts exist. The server checks that applicants are students and that decision-makers are administrators. The source and target room are two separate references to the same table, so each room can appear in either role across different requests.
+
+## Where the Rules Are Enforced
+
+| Rule | Enforcement |
+| --- | --- |
+| One current assignment per student and room capacity limits | The assignment primary key and SQLite triggers enforce uniqueness and capacity on assignment inserts, moves, and room capacity changes. |
+| One pending move per student and coherent decision fields | A partial unique index and a table `CHECK` protect pending requests. The server checks the applicant's current assignment and target availability when submitting and approving. |
+| One open maintenance report per student, room, and issue | A partial unique index covers pending and in-progress reports. The server returns the existing report on repeat submission and enforces the order of status changes. |
+| Role and record ownership | The server checks account roles and scopes student data to the signed-in account. Foreign keys enforce the existence of referenced accounts. |
+
+See the [query-plan comparison](query-analysis.md) for the pending queue's partial index experiment and the [verification summary](requirements.md#verification-summary) for tested boundaries.
 
 ## Room-Change Approval Transaction
 
